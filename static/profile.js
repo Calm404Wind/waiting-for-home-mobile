@@ -1,94 +1,9 @@
-import { elapsedSummary } from './wait-labels.js';
+import { el as element, ensureStylesheet } from './dom.js?v=29';
+import { ICONS } from './icons.js?v=29';
+import { elapsedSummary } from './wait-labels.js?v=29';
 
-const STYLES = `
-body:has(> .animal-sheet[open]) { overflow:hidden; }
-.animal-sheet,.animal-sheet * { box-sizing:border-box; }
-.animal-sheet { --as-paper:var(--app-paper,#fff3e0); --as-card:rgba(255,255,255,0.86); --as-ink:var(--app-ink,#4a3b32); --as-muted:var(--app-muted,#766255); --as-line:rgba(224,126,56,0.2); --as-accent:#f4a261; --as-link:#9c421f; display:none; position:fixed; inset:0; width:min(100%,540px); max-width:100%; height:100dvh; max-height:100dvh; padding:0; margin:auto; border:0; color:var(--as-ink); background:radial-gradient(circle at 100% 0%,rgba(244,162,97,.18),transparent 18rem),var(--as-paper); overflow:hidden; font:inherit; box-shadow:0 26px 64px -16px rgba(42,24,14,.35); }
-.animal-sheet[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto; }
-.animal-sheet::backdrop { background:rgba(46,29,20,.54); backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); }
-.animal-sheet :focus-visible { outline:2px solid var(--as-link); outline-offset:3px; }
-.as-top { display:grid; grid-template-columns:44px minmax(0,1fr) auto; align-items:center; gap:5px; padding:max(8px,env(safe-area-inset-top)) 14px 8px; border-bottom:1px solid var(--as-line); background:rgba(255,248,236,.92); backdrop-filter:blur(14px); }
-.as-top-title { margin:0; font-size:.95rem; font-weight:800; text-align:center; }
-.as-top-actions { display:flex; align-items:center; gap:3px; }
-.as-feedback { grid-column:1/-1; margin:0; padding:2px 5px 4px; color:var(--as-link); font-size:.85rem; font-weight:700; }
-.as-feedback:empty { display:none; }
-.as-icon { border:0; background:transparent; color:inherit; width:44px; height:44px; display:inline-grid; place-items:center; padding:0; font:inherit; cursor:pointer; border-radius:13px; transition:background-color 160ms ease,transform 140ms ease; }
-.as-icon[hidden],.as-photo-slide [hidden] { display:none; }
-.as-icon:hover,.as-icon[aria-pressed=true] { background:#fde6cf; color:var(--as-link); }
-.as-icon:active { transform:scale(.95); }
-.as-icon:disabled { opacity:.45; cursor:default; }
-.as-back::before,.as-forward::before { content:''; width:9px; height:9px; border-bottom:2px solid currentColor; border-left:2px solid currentColor; transform:rotate(45deg); margin-left:3px; }
-.as-forward::before { transform:rotate(225deg); margin-left:0; margin-right:3px; }
-.as-like,.as-save,.as-share { display:inline-flex; align-items:center; justify-content:center; gap:5px; }
-.as-like { color:var(--as-link); }
-.as-like svg,.as-save svg { width:18px; height:18px; flex-shrink:0; display:block; }
-.as-like[aria-pressed=true] svg { fill:currentColor; }
-.as-save[aria-pressed=true] svg { fill:currentColor; }
-.as-save,.as-share { width:auto; min-width:44px; padding-inline:10px; font-size:.8rem; font-weight:800; }
-.as-scroll { min-height:0; overflow:auto; overscroll-behavior:contain; padding:16px 18px 28px; scroll-padding:12px; }
-.as-gallery { margin:0 0 16px; }
-.as-photo-strip { display:flex; overflow-x:auto; scroll-snap-type:x mandatory; overscroll-behavior-x:contain; scroll-padding:0; scrollbar-width:none; border-radius:26px; background:#f3e4d5; box-shadow:0 12px 28px -10px rgba(74,43,24,.18); }
-.as-photo-strip::-webkit-scrollbar { display:none; }
-.as-photo-slide,.as-photo-empty { position:relative; flex:0 0 100%; width:100%; aspect-ratio:1.12; scroll-snap-align:start; display:grid; place-items:center; margin:0; overflow:hidden; background:#f3e5d7; color:var(--as-muted); font-size:.92rem; }
-.as-photo-empty { border-radius:26px; }
-.as-photo-slide img { position:absolute; width:100%; height:100%; object-fit:cover; object-position:center 35%; inset:0; }
-.as-gallery-footer { min-height:46px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 10px; align-items:center; font-size:.84rem; margin-top:4px; }
-.as-gallery-controls { display:flex; align-items:center; gap:2px; }
-.as-gallery-controls span { min-width:45px; text-align:center; font-variant-numeric:tabular-nums; font-weight:700; color:var(--as-muted); }
-.as-gallery-footer a,.as-links a,.as-photo-list a { color:var(--as-link); font-weight:700; text-decoration:underline; text-underline-offset:.24em; }
-.as-gallery-footer a { padding:9px 0; }
-.as-card { padding:18px 20px; margin-bottom:14px; background:#fffdf9; border:1px solid rgba(138,102,76,.15); border-radius:22px; overflow-wrap:anywhere; box-shadow:none; }
-.as-card h2,.as-card h3 { margin:0; line-height:1.2; font-family:var(--app-display,'Noto Serif TC',Georgia,serif); }
-.as-card h3 { font-size:1.12rem; font-weight:900; }
-.as-name { margin-top:6px!important; font-size:clamp(1.9rem,8.2vw,2.5rem); font-weight:900; letter-spacing:-.02em; font-family:var(--app-display,'Noto Serif TC',Georgia,serif); }
-.as-subtitle,.as-note,.as-description { color:var(--as-muted); margin:8px 0 0; font-size:.92rem; line-height:1.68; }
-.as-description { color:var(--as-ink); font-size:.94rem; line-height:1.74; }
-.as-story-body { display:grid; gap:10px; margin-top:10px; }
-.as-story-body p { margin:0; }
-.as-story-status { margin:10px 0 0; font-size:.82rem; color:var(--as-muted); }
-.as-traits { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0 2px; padding:0; list-style:none; }
-.as-traits li { font-size:.78rem; font-weight:700; color:#7f4b2b; background:#fff4e6; border:1px solid rgba(214,106,36,.22); border-radius:8px; padding:3px 9px; }
-.as-wait-note { margin:8px 0 0; font-size:.84rem; font-weight:700; color:#b33a27; }
-.as-state { display:inline-block; padding:0; background:transparent; color:#a04423; font-size:.8rem; line-height:1.35; font-weight:800; letter-spacing:.02em; }
-.as-state[data-status=adopted] { background:transparent; color:#2b5c34; }
-.as-facts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:14px; margin:16px 0 0; }
-.as-fact { min-width:0; border-top:1px solid var(--as-line); padding:10px 0; }
-.as-fact dt { font-size:.76rem; font-weight:600; color:var(--as-muted); }
-.as-fact dd { margin:3px 0 0; font-size:.94rem; font-weight:800; }
-.as-links { display:flex; flex-wrap:wrap; gap:6px 16px; margin:8px 0 0; font-size:.85rem; }
-.as-links a { display:inline-block; padding:7px 0; }
-.as-prepare { font:inherit; font-weight:700; color:var(--as-link); border:0; background:transparent; padding:7px 0; text-decoration:underline; text-underline-offset:.24em; cursor:pointer; }
-.as-source-foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 14px; padding:6px 4px 2px; font-size:.8rem; color:var(--as-muted); }
-.as-source-foot .as-links { margin:0; font-size:.8rem; }
-.as-history-list { list-style:none; margin:16px 0 0; padding:0 0 0 15px; border-left:2px solid #ecc6a4; }
-.as-observation { position:relative; padding:0 0 18px 4px; }
-.as-observation:last-child { padding-bottom:0; }
-.as-observation::before { content:''; background:#d66a24; border:2px solid #fffdf9; box-shadow:0 0 0 2px rgba(214,106,36,.24); border-radius:50%; width:11px; height:11px; position:absolute; left:-21.5px; top:.35em; }
-.as-observation-heading { display:flex; flex-wrap:wrap; align-items:center; gap:5px 9px; }
-.as-observation-heading time { font-size:.88rem; font-weight:800; font-variant-numeric:tabular-nums; }
-.as-photo-list { border-radius:14px; background:#fff6ea; padding:0 12px; margin:6px 0 0; font-size:.82rem; border:1px solid rgba(224,126,56,.18); }
-.as-photo-list summary { cursor:pointer; color:var(--as-link); font-weight:700; padding:10px 4px; }
-.as-photo-list ul { list-style:none; padding:0 4px 8px; margin:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(80px,1fr)); }
-.as-photo-list li a { display:block; padding:7px 0; }
-.as-photo-list .as-note { padding:0 4px 8px; margin:0; }
-.as-bottom { background:rgba(255,248,236,.95); backdrop-filter:blur(14px); border-top:1px solid var(--as-line); padding:10px 18px max(12px,env(safe-area-inset-bottom)); }
-.as-bottom[hidden] { display:none; }
-.as-cta,.as-retry { display:flex; justify-content:center; align-items:center; text-align:center; min-height:50px; color:#ffffff; font:inherit; font-weight:800; border:0; border-radius:18px; padding:10px 18px; text-decoration:none; background:linear-gradient(135deg,#e27832 0%,#c8581d 100%); box-shadow:0 12px 24px -8px rgba(200,88,29,.42); cursor:pointer; transition:transform 150ms ease,box-shadow 160ms ease,filter 150ms ease; }
-.as-cta { width:100%; }
-.as-cta:disabled { opacity:.6; cursor:wait; }
-.as-cta:hover,.as-retry:hover { transform:translateY(-1px); filter:brightness(1.03); box-shadow:0 15px 28px -8px rgba(200,88,29,.5); }
-.as-cta:active,.as-retry:active { transform:scale(.985); }
-.as-retry { margin-top:14px; }
-.as-loading { min-height:170px; display:grid; align-content:center; justify-items:start; }
-@media (min-width:540px) { .animal-sheet { width:min(393px,calc(100vw - 48px)); height:min(812px,calc(100dvh - 64px)); border-radius:40px; border:1px solid var(--as-line); } }
-@media (prefers-reduced-motion:reduce) { .as-photo-strip { scroll-behavior:auto!important; } }
-`;
 
 const SPECIES = { cat: '貓', dog: '狗' };
-const ICONS = {
-  bookmark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3.5h11v17L12 17l-5.5 3.5Z"/></svg>',
-  heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 5.8c-2.1-2.2-5.6-2.2-7.7 0L12 6.9l-1.1-1.1a5.3 5.3 0 0 0-7.7 0 5.7 5.7 0 0 0 0 7.9L12 22l8.8-8.3a5.7 5.7 0 0 0 0-7.9Z"/></svg>',
-};
 const HISTORY_KEY = 'waitingForHomeAnimal';
 const isListingId = value => typeof value === 'string' && /^listing_[\w-]{1,200}$/.test(value);
 let activeProfile;
@@ -104,13 +19,6 @@ window.addEventListener('popstate', event => {
     activeProfile?.dialog.close();
   }
 });
-
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
 
 function button(className, label, handler, text) {
   const control = element('button', className, text);
@@ -429,12 +337,59 @@ function view(body, footer, item, onApply, fetchCurrentStory) {
   return storyView;
 }
 
+function buildAnimalUrl(listingId) {
+  const url = new URL(location.href);
+  url.searchParams.set('animal', listingId);
+  if (!url.hash || url.hash.startsWith('#animal=')) {
+    url.hash = '#home';
+  }
+  return url.pathname + url.search + url.hash;
+}
+
+function stripAnimalUrl() {
+  try {
+    const url = new URL(location.href);
+    if (!url.searchParams.has('animal')) return;
+    url.searchParams.delete('animal');
+    const cleanState = history.state ? { ...history.state } : null;
+    if (cleanState) delete cleanState[HISTORY_KEY];
+    history.replaceState(cleanState, '', url.pathname + url.search + url.hash);
+  } catch {
+    // Ignore history state restrictions in constrained environments
+  }
+}
+
+function buildProfileSkeleton() {
+  const wrap = element('div', 'as-skeleton');
+  wrap.setAttribute('role', 'status');
+  wrap.setAttribute('aria-label', '正在載入動物檔案');
+  const photo = element('div', 'as-skel-photo');
+  const card1 = element('div', 'as-card');
+  card1.append(
+    element('div', 'as-skel-line is-kicker'),
+    element('div', 'as-skel-line is-title'),
+    element('div', 'as-skel-line is-sub'),
+  );
+  const card2 = element('div', 'as-card');
+  card2.append(
+    element('div', 'as-skel-line is-kicker'),
+    element('div', 'as-skel-line'),
+    element('div', 'as-skel-line is-short'),
+  );
+  wrap.append(photo, card1, card2);
+  return wrap;
+}
+
 export function closeAnimal() {
   if (!activeProfile?.dialog.open) return false;
   const profile = activeProfile;
-  if (profile.entry && history.state?.[HISTORY_KEY]?.key === profile.entry.key) {
-    if (!profile.returning) { profile.returning = true; history.back(); }
+  if (profile.entry && !profile.entry.initialDeepLink && history.state?.[HISTORY_KEY]?.key === profile.entry.key) {
+    if (!profile.returning) {
+      profile.returning = true;
+      history.back();
+    }
   } else {
+    stripAnimalUrl();
     profile.dialog.close();
   }
   return true;
@@ -444,12 +399,19 @@ export function openAnimal(listingId, options) {
   if (!isListingId(listingId) || !options?.api?.get) return false;
   if (activeProfile?.dialog.open && activeProfile.dialog.dataset.listingId === listingId) return true;
   recentOptions = options;
-  let entry = { listingId, key: `${Date.now()}-${++sequence}` };
+  const fromDeepLink = Boolean(options.fromDeepLink);
+  let entry = { listingId, key: `${Date.now()}-${++sequence}`, initialDeepLink: fromDeepLink };
   try {
     const precedingState = history.state;
-    const nextState = { ...precedingState, [HISTORY_KEY]: entry };
-    if (precedingState?.[HISTORY_KEY]) history.replaceState(nextState, '');
-    else history.pushState(nextState, '');
+    const targetUrl = buildAnimalUrl(listingId);
+    if (fromDeepLink) {
+      history.replaceState({ ...precedingState, [HISTORY_KEY]: entry }, '', targetUrl);
+    } else if (precedingState?.[HISTORY_KEY]) {
+      entry.initialDeepLink = Boolean(precedingState[HISTORY_KEY].initialDeepLink);
+      history.replaceState({ ...precedingState, [HISTORY_KEY]: entry }, '', targetUrl);
+    } else {
+      history.pushState({ ...precedingState, [HISTORY_KEY]: entry }, '', targetUrl);
+    }
   } catch {
     entry = null;
   }
@@ -461,11 +423,7 @@ function showAnimal(listingId, { api, isSaved, toggleSaved, isLiked, toggleLike,
   if (activeProfile?.dialog.open && activeProfile.dialog.dataset.listingId === listingId && activeProfile.entry?.key === entry?.key) return;
   const previousFocus = document.activeElement;
   activeProfile?.dialog.close();
-  if (!document.getElementById('animal-sheet-styles')) {
-    const style = element('style', '', STYLES);
-    style.id = 'animal-sheet-styles';
-    document.head.append(style);
-  }
+  ensureStylesheet('/static/profile.css', 'animal-sheet-styles').catch(() => {});
   const dialog = element('dialog', 'animal-sheet');
   dialog.dataset.listingId = listingId;
   dialog.setAttribute('aria-label', '動物檔案');
@@ -527,9 +485,7 @@ function showAnimal(listingId, { api, isSaved, toggleSaved, isLiked, toggleLike,
 
   async function load() {
     body.setAttribute('aria-busy', 'true');
-    const pending = element('p', 'as-card as-loading', '正在載入動物檔案…');
-    pending.setAttribute('role', 'status');
-    body.replaceChildren(pending);
+    body.replaceChildren(buildProfileSkeleton());
     let fetched = false;
     try {
       item = await api.get(`/api/listings/${encodeURIComponent(listingId)}`);

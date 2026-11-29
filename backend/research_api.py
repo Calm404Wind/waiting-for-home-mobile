@@ -139,8 +139,12 @@ def router(catalogue):
 
     @api.get('/api/research')
     def research(species: Literal['', 'cat', 'dog'] = '', organisation_id: Annotated[str, Query(max_length=80)] = ''):
-        release = catalogue.release()
-        return dict(waiting=breed_waits(catalogue, release, species, organisation_id),
-                    flow=snapshot_flow(catalogue, species, organisation_id))
+        return catalogue.snapshot_memo(
+            ('research', species, organisation_id),
+            lambda release: dict(
+                waiting=breed_waits(catalogue, release, species, organisation_id),
+                flow=snapshot_flow(catalogue, species, organisation_id),
+            ),
+        )
 
     return api

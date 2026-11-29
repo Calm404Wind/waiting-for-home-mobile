@@ -1,0 +1,58 @@
+export const ASSET_VERSION = '29';
+
+const stylesheetPromises = new Map();
+
+export function el(tag, className = '', text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+export function makeButton(className = '', text = '', onClick, ariaLabel) {
+  const control = el('button', className, text);
+  control.type = 'button';
+  if (ariaLabel) control.setAttribute('aria-label', ariaLabel);
+  if (onClick) control.addEventListener('click', onClick);
+  return control;
+}
+
+export function iconPill(svgHtml, text, className, onClick) {
+  const control = makeButton(className, '', onClick);
+  const wrap = el('span');
+  wrap.innerHTML = svgHtml;
+  const svg = wrap.firstElementChild;
+  if (svg) control.append(svg);
+  if (text) control.append(el('span', '', text));
+  return control;
+}
+
+export function ensureStylesheet(path, customId) {
+  const linkId = customId || 'wfh-css-' + path.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
+  if (document.getElementById(linkId)?.dataset.loaded === 'true') {
+    return Promise.resolve();
+  }
+  let pending = stylesheetPromises.get(linkId);
+  if (!pending) {
+    pending = new Promise((resolve, reject) => {
+      const existing = document.getElementById(linkId);
+      if (existing) existing.remove();
+      const link = document.createElement('link');
+      link.id = linkId;
+      link.rel = 'stylesheet';
+      link.href = path.includes('?') ? path : `${path}?v=${ASSET_VERSION}`;
+      link.onload = () => {
+        link.dataset.loaded = 'true';
+        resolve();
+      };
+      link.onerror = () => {
+        link.remove();
+        stylesheetPromises.delete(linkId);
+        reject(new Error(`Stylesheet unavailable: ${path}`));
+      };
+      document.head.append(link);
+    });
+    stylesheetPromises.set(linkId, pending);
+  }
+  return pending;
+}

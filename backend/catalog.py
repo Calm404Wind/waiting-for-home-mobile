@@ -1,16 +1,18 @@
 import json
 import re
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from datetime import date
 from functools import lru_cache
 from itertools import islice
 from pathlib import Path
+from threading import RLock
+from time import monotonic
 from urllib.parse import urlsplit
 
 from pymongo import MongoClient
 
-from .stories import clean, snapshot_story
 from .live_story import allowed as can_refresh_story, refresh_story
+from .stories import clean, snapshot_story
 from .waiting import waiting_fields
 
 
@@ -32,6 +34,23 @@ OBS = {'_id': 1, 'listing_id': 1, 'organisation_id': 1, 'snapshot_date': 1, 'nam
        'sex': 1, 'centre_id': 1, 'source_url': 1}
 MEDIA = {'_id': 1, 'observation_id': 1, 'photo_order': 1, 'role': 1, 'archive_relative_path': 1,
          'source_photo_url': 1, 'publisher_page_url': 1, 'sha256': 1}
+
+RELEASE_CACHE_TTL = 5.0
+MEDIA_CACHE_LIMIT = 8192
+SNAPSHOT_CACHE_LIMIT = 256
+
+RUNTIME_INDEXES = {
+    'observations': [
+        ([('visibility', 1), ('adoption_status', 1), ('species', 1), ('snapshot_date', -1), ('name', 1), ('_id', 1)], 'by_browse_sort'),
+        ([('centre_id', 1), ('visibility', 1), ('adoption_status', 1), ('snapshot_date', -1), ('name', 1), ('_id', 1)], 'by_centre_browse'),
+        ([('organisation_id', 1), ('visibility', 1), ('adoption_status', 1), ('snapshot_date', -1), ('name', 1), ('_id', 1)], 'by_org_browse'),
+        ([('listing_id', 1), ('snapshot_date', -1), ('_id', -1)], 'by_listing_timeline'),
+        ([('snapshot_date', 1), ('visibility', 1), ('species', 1), ('organisation_id', 1)], 'by_snapshot_flow'),
+    ],
+    'releases': [
+        ([('catalogue_as_of', -1)], 'by_release_date'),
+    ],
+}
 
 
 def http_url(value):
@@ -101,12 +120,77 @@ class Catalogue:
         self.db = self.client[database]
         self.archive_root = archive_root.resolve()
         self.data_dir = data_dir
+        self._lock = RLock()
+        self._release_cache = (0.0, None)
+        self._release_version = None
+        self._photo_archive_state = (0.0, False)
+        self._snapshot_cache = OrderedDict()
+        self._validated_rel_paths = OrderedDict()
+        self._media_id_paths = OrderedDict()
+
+    def _lru_get(self, store, key):
+        with self._lock:
+            if key not in store:
+                return None
+            store.move_to_end(key)
+            return store[key]
+
+    def _lru_put(self, store, key, value, limit):
+        with self._lock:
+            if key in store:
+                store.move_to_end(key)
+            store[key] = value
+            while len(store) > limit:
+                store.popitem(last=False)
+            return value
+
+    def ensure_indexes(self):
+        for collection, specs in RUNTIME_INDEXES.items():
+            target = self.db[collection]
+            for keys, name in specs:
+                target.create_index(keys, name=name)
+
+    def has_photo_archive(self):
+        now = monotonic()
+        with self._lock:
+            expires_at, present = self._photo_archive_state
+            if present or now < expires_at:
+                return present
+        present = any((self.archive_root / pack / 'photos').is_dir() for pack in PHOTO_PACKS)
+        with self._lock:
+            self._photo_archive_state = (now + RELEASE_CACHE_TTL, present)
+        return present
 
     def release(self):
+        now = monotonic()
+        with self._lock:
+            expires_at, cached = self._release_cache
+            if cached is not None and now < expires_at:
+                return cached
         release = self.db.releases.find_one(sort=[('catalogue_as_of', -1)])
         if not release:
             raise LookupError('找不到已匯入的領養資料版本。')
+        version = (release.get('catalogue_as_of'), tuple(release.get('run_ids') or ()))
+        with self._lock:
+            if self._release_version is not None and self._release_version != version:
+                self._snapshot_cache.clear()
+            self._release_version = version
+            self._release_cache = (now + RELEASE_CACHE_TTL, release)
         return release
+
+    def release_tag(self):
+        release = self.release()
+        return release['catalogue_as_of'], self.has_photo_archive()
+
+    def snapshot_memo(self, key, builder, *, depends_on_photos=True):
+        release = self.release()
+        version = (release.get('catalogue_as_of'), tuple(release.get('run_ids') or ()))
+        full_key = (version, self.has_photo_archive() if depends_on_photos else None, key)
+        cached = self._lru_get(self._snapshot_cache, full_key)
+        if cached is not None:
+            return cached
+        computed = builder(release)
+        return self._lru_put(self._snapshot_cache, full_key, computed, SNAPSHOT_CACHE_LIMIT)
 
     def query_filter(self, release, species='', organisation_id='', status='listed', q='', centre_id=''):
         predicate = {'run_id': {'$in': release['run_ids']}, 'species': species or {'$in': SPECIES}, 'visibility': 'seen'}
@@ -131,8 +215,11 @@ class Catalogue:
 
     def media_path(self, media):
         stored = (media or {}).get('archive_relative_path')
-        if not stored:
+        if not stored or not isinstance(stored, str):
             return None
+        cached = self._lru_get(self._validated_rel_paths, stored)
+        if cached is not None:
+            return cached
         root = self.archive_root
         relative = Path(stored)
         if relative.is_absolute() or len(relative.parts) < 3 or relative.parts[1] != 'photos':
@@ -143,12 +230,24 @@ class Catalogue:
         path = (root / relative).resolve()
         if not path.is_relative_to(allowed) or path.suffix.lower() not in PHOTO_EXTENSIONS or not path.is_file():
             return None
-        return path
+        return self._lru_put(self._validated_rel_paths, stored, path, MEDIA_CACHE_LIMIT)
+
+    def media_file(self, media_id):
+        if not isinstance(media_id, str) or not media_id:
+            return None
+        cached = self._lru_get(self._media_id_paths, media_id)
+        if cached is not None:
+            return cached
+        doc = self.db.media.find_one({'_id': media_id}, MEDIA)
+        file_path = self.media_path(doc)
+        if file_path is not None:
+            self._lru_put(self._media_id_paths, media_id, file_path, MEDIA_CACHE_LIMIT)
+        return file_path
 
     def photo_map(self, ids):
         grouped = defaultdict(list)
         if ids:
-            rows = self.db.media.find({'observation_id': {'$in': ids}}, MEDIA).sort([('photo_order', 1), ('_id', 1)])
+            rows = self.db.media.find({'observation_id': {'$in': list(ids)}}, MEDIA).sort([('photo_order', 1), ('_id', 1)])
             for photo in rows:
                 grouped[photo['observation_id']].append(photo)
         return grouped
@@ -190,74 +289,108 @@ class Catalogue:
                     breed=obs.get('breed_raw'), description=clean((obs.get('source_values_raw') or {}).get('description_excerpt')) or None,
                     source_url=http_url(obs.get('source_url')), snapshot_date=obs['snapshot_date'])
 
+    def _age_band_ids(self, release):
+        def build(rel):
+            projection = {'_id': 1, 'listing_id': 1, 'snapshot_date': 1, 'age_range_years': 1,
+                          'birth_date_evidence': 1, 'source_values_raw.age_raw': 1}
+            rows = list(self.db.observations.find(self.query_filter(rel, status='all'), projection))
+            listing_ids = list({row['listing_id'] for row in rows})
+            listings = {row['_id']: row for row in self.db.listings.find({'_id': {'$in': listing_ids}}, {'group_kind': 1})}
+            by_band = defaultdict(list)
+            for obs in rows:
+                band, _ = age_value(obs, listings.get(obs['listing_id'], {}))
+                by_band[band].append(obs['_id'])
+            return dict(by_band)
+
+        return self.snapshot_memo(('age_bands',), build, depends_on_photos=False)
+
     def items(self, species, organisation_id, status, q, page, page_size, centre_id='', age_key=''):
         release = self.release()
         predicate = self.query_filter(release, species, organisation_id, status, q, centre_id)
-        cursor = self.db.observations.find(predicate, OBS).sort([('snapshot_date', -1), ('name', 1), ('_id', 1)])
         offset = (page - 1) * page_size
-        if age_key or q.strip():
+        if q.strip():
+            cursor = self.db.observations.find(predicate, OBS).sort([('snapshot_date', -1), ('name', 1), ('_id', 1)])
             docs = list(cursor)
             refs = self.references(docs)
             if age_key:
                 docs = [obs for obs in docs if age_value(obs, refs[0][obs['listing_id']])[0] == age_key]
-            if q.strip():
-                term = q.strip().casefold()
-                docs.sort(key=lambda obs: (obs.get('name') or '').strip().casefold() != term)
+            term = q.strip().casefold()
+            docs.sort(key=lambda obs: (obs.get('name') or '').strip().casefold() != term)
             total = len(docs)
             docs = docs[offset:offset + page_size]
         else:
+            if age_key:
+                band_ids = self._age_band_ids(release).get(age_key, [])
+                predicate['_id'] = {'$in': band_ids}
             total = self.db.observations.count_documents(predicate)
-            docs = list(cursor.skip(offset).limit(page_size))
-            refs = self.references(docs)
+            cursor = self.db.observations.find(predicate, OBS).sort([('snapshot_date', -1), ('name', 1), ('_id', 1)])
+            docs = list(cursor.skip(offset).limit(page_size)) if total else []
+            refs = self.references(docs) if docs else ({}, {}, {})
         organisations = self.organisation_options(release)
         photos = self.photo_map([row['_id'] for row in docs])
         return dict(items=[self.card(obs, refs, photos[obs['_id']]) for obs in docs], total=total, page=page, page_size=page_size,
                     organisations=organisations, release_date=release['catalogue_as_of'])
 
     def organisation_options(self, release):
-        org_ids = self.db.observations.distinct('organisation_id', self.query_filter(release, status='all'))
-        return [dict(id=row['_id'], name=row['name']) for row in self.db.organisations.find({'_id': {'$in': org_ids}}).sort('name', 1)]
+        def build(rel):
+            org_ids = self.db.observations.distinct('organisation_id', self.query_filter(rel, status='all'))
+            return [dict(id=row['_id'], name=row['name']) for row in self.db.organisations.find({'_id': {'$in': org_ids}}).sort('name', 1)]
+
+        return self.snapshot_memo(('organisations',), build, depends_on_photos=False)
 
     def detail(self, listing_id):
-        history = list(self.db.observations.find({'listing_id': listing_id}).sort([('snapshot_date', 1), ('_id', 1)]))
-        if not history:
-            return None
-        latest = history[-1]
-        refs = self.references([latest])
-        photos = self.photo_map([row['_id'] for row in history])
-        result = self.card(latest, refs, photos[latest['_id']])
-        captions = []
-        for obs in history:
-            media = photos[obs['_id']]
-            captions.append(dict(date=obs['snapshot_date'], date_label=date_label(obs.get('observed_at_raw'), obs['snapshot_date']),
-                                 status_label=STATUS_LABELS[obs['adoption_status']], status_raw=obs.get('status_raw'),
-                                 source_url=http_url(obs.get('source_url')), listing_url=http_url(obs.get('listing_url')),
-                                 photo_count=len(media), photos=self.photos(media),
-                                 source_photos=[dict(source_url=http_url(row['source_photo_url']), sha256=row.get('sha256'))
-                                                for row in media if http_url(row.get('source_photo_url'))]))
-        male_female = {'male': '雄性', 'female': '雌性'}
-        org = refs[1][latest['organisation_id']]
-        member_ids = self.db.listing_members.distinct('animal_id', {'listing_id': listing_id})
-        members = [row['name'] for row in self.db.animals.find({'_id': {'$in': member_ids}}).sort('name', 1)]
-        adoption = latest.get('adopted_at') or {}
-        centre_evidence = latest.get('centre_evidence') or {}
-        decision = refs[0][listing_id].get('identity_review', {}).get('resolution')
-        note = '官網只提供這次可核對的觀察。' if len(history) == 1 else '兩次觀察對應同一則已比對的官網刊登。'
-        if decision in {'pending', 'conflict', 'source_key_collision'}:
-            note = '來源身份仍有待核對的欄位，時間線只顯示已連到此檔案的觀察。'
-        result.update(sex=male_female.get(latest.get('sex')), centre=result['centre_name'],
-                      contact_url=public_contact_url(org),
-                      centre_evidence_url=http_url(centre_evidence.get('location_reference_url')),
-                      official_action_url=result['source_url'] if result['status'] in {'listed', 'foster_option'} else None,
-                      photos=self.photos(photos[latest['_id']]), listing_url=http_url(latest.get('listing_url')),
-                      history=captions, animal_names=members, adopted_date_label=adoption.get('raw'), identity_note=note)
-        result['size'] = clean((latest.get('source_values_raw') or {}).get('size_raw')) or None
-        result.update(waiting_fields(latest))
-        if latest.get('adoption_status') != 'listed':
-            # This snapshot describes a different status. Its age since intake
-            # does not measure how long the animal waited to be adopted.
-            result.update(wait_days=None, wait_days_min=None, wait_days_max=None)
-        return result
+        def build(_rel):
+            history = list(self.db.observations.find({'listing_id': listing_id}).sort([('snapshot_date', 1), ('_id', 1)]))
+            if not history:
+                return None
+            latest = history[-1]
+            refs = self.references([latest])
+            photos = self.photo_map([row['_id'] for row in history])
+            result = self.card(latest, refs, photos[latest['_id']])
+            captions = []
+            for obs in history:
+                media = photos[obs['_id']]
+                captions.append(dict(date=obs['snapshot_date'], date_label=date_label(obs.get('observed_at_raw'), obs['snapshot_date']),
+                                     status_label=STATUS_LABELS[obs['adoption_status']], status_raw=obs.get('status_raw'),
+                                     source_url=http_url(obs.get('source_url')), listing_url=http_url(obs.get('listing_url')),
+                                     photo_count=len(media), photos=self.photos(media),
+                                     source_photos=[dict(source_url=http_url(row['source_photo_url']), sha256=row.get('sha256'))
+                                                    for row in media if http_url(row.get('source_photo_url'))]))
+            male_female = {'male': '雄性', 'female': '雌性'}
+            org = refs[1][latest['organisation_id']]
+            member_ids = self.db.listing_members.distinct('animal_id', {'listing_id': listing_id})
+            members = [row['name'] for row in self.db.animals.find({'_id': {'$in': member_ids}}).sort('name', 1)]
+            adoption = latest.get('adopted_at') or {}
+            centre_evidence = latest.get('centre_evidence') or {}
+            decision = refs[0][listing_id].get('identity_review', {}).get('resolution')
+            note = '官網只提供這次可核對的觀察。' if len(history) == 1 else '兩次觀察對應同一則已比對的官網刊登。'
+            if decision in {'pending', 'conflict', 'source_key_collision'}:
+                note = '來源身份仍有待核對的欄位，時間線只顯示已連到此檔案的觀察。'
+            result.update(sex=male_female.get(latest.get('sex')), centre=result['centre_name'],
+                          contact_url=public_contact_url(org),
+                          centre_evidence_url=http_url(centre_evidence.get('location_reference_url')),
+                          official_action_url=result['source_url'] if result['status'] in {'listed', 'foster_option'} else None,
+                          photos=self.photos(photos[latest['_id']]), listing_url=http_url(latest.get('listing_url')),
+                          history=captions, animal_names=members, adopted_date_label=adoption.get('raw'), identity_note=note)
+            result['size'] = clean((latest.get('source_values_raw') or {}).get('size_raw')) or None
+            result.update(waiting_fields(latest))
+            if latest.get('adoption_status') != 'listed':
+                # This snapshot describes a different status. Its age since intake
+                # does not measure how long the animal waited to be adopted.
+                result.update(wait_days=None, wait_days_min=None, wait_days_max=None)
+            return result
+
+        # Only memoize existing details so 404s do not pollute snapshot cache.
+        release = self.release()
+        version = (release.get('catalogue_as_of'), tuple(release.get('run_ids') or ()))
+        cache_key = (version, self.has_photo_archive(), ('detail', listing_id))
+        cached = self._lru_get(self._snapshot_cache, cache_key)
+        if cached is not None:
+            return cached
+        computed = build(release)
+        if computed is not None:
+            self._lru_put(self._snapshot_cache, cache_key, computed, SNAPSHOT_CACHE_LIMIT)
+        return computed
 
     def story(self, listing_id, refresh=False):
         obs = self.db.observations.find_one({'listing_id': listing_id}, sort=[('snapshot_date', -1), ('_id', -1)])
@@ -273,88 +406,95 @@ class Catalogue:
         return json.loads(file.read_text(encoding='utf-8')) if file.is_file() else None
 
     def timeline(self):
-        rows = list(self.db.metrics.find({'publisher_id': 'hkscda', 'metric_code': 'adoptions', 'species': {'$in': SPECIES}})
-                    .sort([('period_label', 1), ('species', 1)]))
-        values = {}
-        for row in rows:
-            month = row['period_label']
-            entry = values.setdefault(month, dict(period=month, cat=None, dog=None, source_url=http_url(row['source_url'])))
-            entry[row['species']] = row['value']
-        if not values:
-            return [], None
-        start, stop = min(values), max(values)
-        low = date.fromisoformat(start + '-01')
-        high = date.fromisoformat(stop + '-01')
-        series = []
-        for year in range(low.year, high.year + 1):
-            for month in range(low.month if year == low.year else 1, (high.month if year == high.year else 12) + 1):
-                key = f'{year:04d}-{month:02d}'
-                series.append(values.get(key, dict(period=key, cat=None, dog=None, source_url=None)))
-        return series, values[stop]['source_url']
+        def build(_rel):
+            rows = list(self.db.metrics.find({'publisher_id': 'hkscda', 'metric_code': 'adoptions', 'species': {'$in': SPECIES}})
+                        .sort([('period_label', 1), ('species', 1)]))
+            values = {}
+            for row in rows:
+                month = row['period_label']
+                entry = values.setdefault(month, dict(period=month, cat=None, dog=None, source_url=http_url(row['source_url'])))
+                entry[row['species']] = row['value']
+            if not values:
+                return [], None
+            start, stop = min(values), max(values)
+            low = date.fromisoformat(start + '-01')
+            high = date.fromisoformat(stop + '-01')
+            series = []
+            for year in range(low.year, high.year + 1):
+                for month in range(low.month if year == low.year else 1, (high.month if year == high.year else 12) + 1):
+                    key = f'{year:04d}-{month:02d}'
+                    series.append(values.get(key, dict(period=key, cat=None, dog=None, source_url=None)))
+            return series, values[stop]['source_url']
+
+        return self.snapshot_memo(('timeline',), build, depends_on_photos=False)
 
     def dashboard(self, species, organisation_id):
-        release = self.release()
-        docs = list(self.db.observations.find(self.query_filter(release, species, organisation_id), OBS)
-                    .sort([('snapshot_date', -1), ('name', 1), ('_id', 1)]))
-        refs = self.references(docs)
-        ages, placement, by_organisation, groups = Counter(), Counter(), Counter(), Counter()
-        sample = []
-        for obs in docs:
-            card = self.card(obs, refs)
-            ages[card['age_key']] += 1
-            placement[card['centre_id']] += 1
-            by_organisation[card['organisation_id']] += 1
-            key = (card['age_key'], card['centre_id'])
-            if groups[key] < 3:
-                sample.append(card)
-                groups[key] += 1
-        dimensions = self.geography('centre_coordinates.json') or {}
-        centres = []
-        all_orgs = {row['_id']: row['name'] for row in self.db.organisations.find({}, {'name': 1})}
-        centre_filter = {'organisation_id': organisation_id} if organisation_id else {}
-        for centre in self.db.centres.find(centre_filter).sort('name', 1):
-            coord = dimensions.get(centre['_id'], {})
-            centres.append(dict(id=centre['_id'], name=centre['name'], short_name=coord.get('short_name') or centre['name'],
-                                district=coord.get('district_name'), organisation=all_orgs[centre['organisation_id']],
-                                organisation_id=centre['organisation_id'], address=centre['public_address'],
-                                longitude=coord.get('longitude'), latitude=coord.get('latitude'), count=placement[centre['_id']],
-                                organisation_listing_count=by_organisation[centre['organisation_id']],
-                                source_url=http_url(centre['source_url']), photo_url=http_url(coord.get('photo_url')),
-                                coordinate_source_url=http_url(coord.get('map_source_url') or coord.get('source_url'))))
-        mapped = [centre for centre in centres if centre['longitude'] is not None and centre['latitude'] is not None]
-        plotted = sum(centre['count'] for centre in mapped)
-        map_coverage = dict(plotted_listings=plotted, mapped_organisations=len({centre['organisation_id'] for centre in mapped}),
-                            mapped_centres=len(mapped),
-                            map_points=len({(centre['longitude'], centre['latitude']) for centre in mapped}))
-        timeline, series_source = self.timeline()
-        return dict(total=len(docs), unknown_centre=placement[None], centre_unavailable_count=len(docs) - placement[None] - plotted,
-                    map_coverage=map_coverage,
-                    release_date=release['catalogue_as_of'], older_count=sum(row['snapshot_date'] < release['catalogue_as_of'] for row in docs),
-                    centres=centres, districts_geojson=self.geography('districts.geojson'), districts_source_url=DISTRICT_SOURCE,
-                    ages=[dict(key=code, label=label, count=ages[code]) for code, label in AGE_LABELS.items()],
-                    timeline=timeline, timeline_source_url=series_source, timeline_source_label='香港拯救貓狗協會每月領養報告',
-                    listings=sample, organisations=self.organisation_options(release))
+        def build(release):
+            docs = list(self.db.observations.find(self.query_filter(release, species, organisation_id), OBS)
+                        .sort([('snapshot_date', -1), ('name', 1), ('_id', 1)]))
+            refs = self.references(docs) if docs else ({}, {}, {})
+            ages, placement, by_organisation, groups = Counter(), Counter(), Counter(), Counter()
+            sample = []
+            for obs in docs:
+                card = self.card(obs, refs)
+                ages[card['age_key']] += 1
+                placement[card['centre_id']] += 1
+                by_organisation[card['organisation_id']] += 1
+                key = (card['age_key'], card['centre_id'])
+                if groups[key] < 3:
+                    sample.append(card)
+                    groups[key] += 1
+            dimensions = self.geography('centre_coordinates.json') or {}
+            centres = []
+            all_orgs = {row['_id']: row['name'] for row in self.db.organisations.find({}, {'name': 1})}
+            centre_filter = {'organisation_id': organisation_id} if organisation_id else {}
+            for centre in self.db.centres.find(centre_filter).sort('name', 1):
+                coord = dimensions.get(centre['_id'], {})
+                centres.append(dict(id=centre['_id'], name=centre['name'], short_name=coord.get('short_name') or centre['name'],
+                                    district=coord.get('district_name'), organisation=all_orgs[centre['organisation_id']],
+                                    organisation_id=centre['organisation_id'], address=centre['public_address'],
+                                    longitude=coord.get('longitude'), latitude=coord.get('latitude'), count=placement[centre['_id']],
+                                    organisation_listing_count=by_organisation[centre['organisation_id']],
+                                    source_url=http_url(centre['source_url']), photo_url=http_url(coord.get('photo_url')),
+                                    coordinate_source_url=http_url(coord.get('map_source_url') or coord.get('source_url'))))
+            mapped = [centre for centre in centres if centre['longitude'] is not None and centre['latitude'] is not None]
+            plotted = sum(centre['count'] for centre in mapped)
+            map_coverage = dict(plotted_listings=plotted, mapped_organisations=len({centre['organisation_id'] for centre in mapped}),
+                                mapped_centres=len(mapped),
+                                map_points=len({(centre['longitude'], centre['latitude']) for centre in mapped}))
+            timeline, series_source = self.timeline()
+            return dict(total=len(docs), unknown_centre=placement[None], centre_unavailable_count=len(docs) - placement[None] - plotted,
+                        map_coverage=map_coverage,
+                        release_date=release['catalogue_as_of'], older_count=sum(row['snapshot_date'] < release['catalogue_as_of'] for row in docs),
+                        centres=centres, districts_geojson=self.geography('districts.geojson'), districts_source_url=DISTRICT_SOURCE,
+                        ages=[dict(key=code, label=label, count=ages[code]) for code, label in AGE_LABELS.items()],
+                        timeline=timeline, timeline_source_url=series_source, timeline_source_label='香港拯救貓狗協會每月領養報告',
+                        listings=sample, organisations=self.organisation_options(release))
+
+        return self.snapshot_memo(('dashboard', species, organisation_id), build)
 
     def overview(self):
-        release = self.release()
-        counts = {species: self.db.observations.count_documents(self.query_filter(release, species=species)) for species in SPECIES}
-        overview = dict(release_date=release['catalogue_as_of'], counts=counts, total_listed=sum(counts.values()),
-                        organisation_count=len(self.organisation_options(release)), centre_count=self.db.centres.count_documents({}),
-                        hero_waiting=None, featured=None)
-        # Archive-free installs can still explore the catalogue without a featured photo.
-        if any((self.archive_root / pack / 'photos').is_dir() for pack in PHOTO_PACKS):
-            predicate = self.query_filter(release)
-            predicate['name'] = {'$type': 'string', '$nin': ['', '名稱未公佈']}
-            order = [('snapshot_date', -1), ('species', -1), ('name', 1), ('_id', 1)]
-            with self.db.observations.find(predicate, OBS).sort(order) as cursor:
-                while batch := list(islice(cursor, 24)):
-                    photos = self.photo_map([row['_id'] for row in batch])
-                    candidate = next((row for row in batch if self.photos(photos[row['_id']], 1)), None)
-                    if candidate:
-                        overview['hero_waiting'] = self.card(candidate, self.references([candidate]), photos[candidate['_id']])
-                        break
-        case = self.detail(HERO_LISTING)
-        if case:
-            overview['featured'] = {key: case[key] for key in ('id', 'name', 'species', 'photo_url', 'organisation', 'status_label', 'snapshot_date')}
-            overview['featured']['observations'] = [dict(date=row['date'], status_label=row['status_label']) for row in case['history']]
-        return overview
+        def build(release):
+            counts = {species: self.db.observations.count_documents(self.query_filter(release, species=species)) for species in SPECIES}
+            overview = dict(release_date=release['catalogue_as_of'], counts=counts, total_listed=sum(counts.values()),
+                            organisation_count=len(self.organisation_options(release)), centre_count=self.db.centres.count_documents({}),
+                            hero_waiting=None, featured=None)
+            # Archive-free installs can still explore the catalogue without a featured photo.
+            if self.has_photo_archive():
+                predicate = self.query_filter(release)
+                predicate['name'] = {'$type': 'string', '$nin': ['', '名稱未公佈']}
+                order = [('snapshot_date', -1), ('species', -1), ('name', 1), ('_id', 1)]
+                with self.db.observations.find(predicate, OBS).sort(order) as cursor:
+                    while batch := list(islice(cursor, 24)):
+                        photos = self.photo_map([row['_id'] for row in batch])
+                        candidate = next((row for row in batch if self.photos(photos[row['_id']], 1)), None)
+                        if candidate:
+                            overview['hero_waiting'] = self.card(candidate, self.references([candidate]), photos[candidate['_id']])
+                            break
+            case = self.detail(HERO_LISTING)
+            if case:
+                overview['featured'] = {key: case[key] for key in ('id', 'name', 'species', 'photo_url', 'organisation', 'status_label', 'snapshot_date')}
+                overview['featured']['observations'] = [dict(date=row['date'], status_label=row['status_label']) for row in case['history']]
+            return overview
+
+        return self.snapshot_memo(('overview',), build)

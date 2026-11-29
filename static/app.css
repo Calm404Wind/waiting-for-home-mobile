@@ -2,6 +2,7 @@
   color-scheme: light;
   font-family: 'Noto Sans TC', 'PingFang HK', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
   --app-paper: #fff3e0;
+  --app-paper-soft: #fff8ec;
   --app-surface: rgba(255, 255, 255, 0.74);
   --app-surface-raised: rgba(255, 255, 255, 0.86);
   --app-surface-solid: #fffdf9;
@@ -9,6 +10,11 @@
   --app-muted: #766255;
   --app-edge: rgba(224, 126, 56, 0.18);
   --app-edge-strong: rgba(214, 112, 42, 0.32);
+  --app-border-subtle: rgba(138, 102, 76, 0.15);
+  --app-backdrop: rgba(46, 29, 20, 0.54);
+  --app-green: #1f6a52;
+  --app-shimmer-bg: var(--app-shimmer-bg);
+  --app-shimmer-static: var(--app-shimmer-static);
   --app-orange: #f4a261;
   --app-orange-deep: #e07630;
   --app-cta-start: #e27832;
@@ -1524,9 +1530,98 @@ a { color: inherit; }
   .mobile-app { width: 100%; height: 100dvh; margin: 0 auto; border: 0; border-radius: 0; box-shadow: none; }
 }
 
+@keyframes wfh-shimmer {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+.wfh-module-skeleton {
+  display: grid;
+  gap: 14px;
+  padding-top: 6px;
+}
+.wfh-skel-bar,
+.wfh-skel-card,
+#home-totals[data-loading='true'] #home-release,
+#home-totals[data-loading='true'] #total-count,
+#home-totals[data-loading='true'] #cats-count,
+#home-totals[data-loading='true'] #dogs-count,
+#home-totals[data-loading='true'] #orgs-count,
+#home-totals[data-loading='true'] #centres-count,
+#home-story[data-loading='true'] .story-photo,
+#home-story[data-loading='true'] #story-organisation,
+#home-story[data-loading='true'] #story-name,
+#home-story[data-loading='true'] #story-timeline {
+  background: var(--app-shimmer-bg);
+  background-size: 220% 100%;
+  animation: wfh-shimmer 1.5s ease-in-out infinite;
+}
+.wfh-skel-head { height: 34px; width: 48%; border-radius: 12px; }
+.wfh-skel-card { height: 280px; border-radius: 24px; border: 1px solid rgba(224, 126, 56, 0.14); }
+.wfh-skel-tall { height: 420px; }
+
+#home-totals[data-loading='true'] #home-release {
+  display: inline-block;
+  min-width: 108px;
+  min-height: 14px;
+  border-radius: 6px;
+  color: transparent;
+}
+#home-totals[data-loading='true'] #total-count {
+  display: inline-block;
+  min-width: 78px;
+  border-radius: 10px;
+  color: transparent;
+  user-select: none;
+}
+#home-totals[data-loading='true'] #cats-count,
+#home-totals[data-loading='true'] #dogs-count {
+  display: inline-block;
+  min-width: 44px;
+  border-radius: 8px;
+  color: transparent;
+  user-select: none;
+}
+#home-totals[data-loading='true'] #orgs-count,
+#home-totals[data-loading='true'] #centres-count {
+  display: inline-block;
+  min-width: 24px;
+  border-radius: 6px;
+  color: transparent;
+  user-select: none;
+}
+#home-story[data-loading='true'] .success-story {
+  pointer-events: none;
+}
+#home-story[data-loading='true'] #story-organisation,
+#home-story[data-loading='true'] #story-name,
+#home-story[data-loading='true'] #story-timeline {
+  display: block;
+  border-radius: 7px;
+  color: transparent;
+}
+#home-story[data-loading='true'] #story-organisation { width: 42%; min-height: 13px; }
+#home-story[data-loading='true'] #story-name { width: 68%; min-height: 20px; margin-top: 6px; }
+#home-story[data-loading='true'] #story-timeline { width: 84%; min-height: 14px; margin-top: 6px; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+  }
+  .wfh-skel-bar,
+  .wfh-skel-card,
+  #home-totals[data-loading='true'] #home-release,
+  #home-totals[data-loading='true'] #total-count,
+  #home-totals[data-loading='true'] #cats-count,
+  #home-totals[data-loading='true'] #dogs-count,
+  #home-totals[data-loading='true'] #orgs-count,
+  #home-totals[data-loading='true'] #centres-count,
+  #home-story[data-loading='true'] .story-photo,
+  #home-story[data-loading='true'] #story-organisation,
+  #home-story[data-loading='true'] #story-name,
+  #home-story[data-loading='true'] #story-timeline {
+    animation: none !important;
+    background: var(--app-shimmer-static);
   }
 }

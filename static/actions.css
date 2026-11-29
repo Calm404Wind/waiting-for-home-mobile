@@ -1,0 +1,238 @@
+.pet-action-sheet {
+  width: min(100%, 480px);
+  max-width: none;
+  max-height: min(92dvh, 800px);
+  box-sizing: border-box;
+  margin: 0 auto;
+  inset: auto 0 0;
+  position: fixed;
+  border: 1px solid rgba(224, 126, 56, 0.22);
+  border-bottom: 0;
+  border-radius: 30px 30px 0 0;
+  background: var(--app-paper-soft);
+  color: var(--app-ink);
+  padding: 0;
+  box-shadow: 0 -18px 56px rgba(52, 28, 16, 0.28);
+  overscroll-behavior: contain;
+}
+.pet-action-sheet::before {
+  content: '';
+  display: block;
+  width: 42px;
+  height: 4px;
+  border-radius: 999px;
+  background: #dfc3a6;
+  margin: 10px auto 0;
+}
+.pet-action-sheet::backdrop {
+  background: var(--app-backdrop);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.pet-action-sheet * { box-sizing: border-box; }
+.pet-action-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 20px 12px;
+  border-bottom: 1px solid rgba(224, 126, 56, 0.16);
+}
+.pet-action-head h2 {
+  margin: 0;
+  font-family: var(--app-display, 'Noto Serif TC', Georgia, serif);
+  font-size: 1.18rem;
+  font-weight: 900;
+}
+.pet-action-dismiss {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid rgba(224, 126, 56, 0.22);
+  border-radius: 50%;
+  background: #ffffff;
+  color: #54392c;
+  font-size: 1.35rem;
+  transition: background-color 160ms ease, transform 140ms ease;
+}
+.pet-action-dismiss:hover { background: #fde6cf; }
+.pet-action-dismiss:active { transform: scale(0.95); }
+.pet-action-body { padding: 16px 20px max(24px, env(safe-area-inset-bottom, 0px)); }
+.pet-action-note { color: var(--app-muted); font-size: .86rem; line-height: 1.55; margin: 0 0 12px; }
+
+/* Figma Make Share Poster Card */
+.pet-share-poster {
+  position: relative;
+  margin: 0 0 14px;
+  padding: 18px;
+  background:
+    radial-gradient(circle at 50% -20%, rgba(244, 162, 97, 0.34), transparent 14rem),
+    linear-gradient(165deg, #fff5e5 0%, #fde8cc 100%);
+  border: 1px solid rgba(214, 112, 42, 0.24);
+  border-radius: 26px;
+  overflow: hidden;
+  box-shadow: 0 12px 28px -10px rgba(92, 58, 36, 0.18);
+}
+.poster-brand-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: .74rem;
+  font-weight: 800;
+  letter-spacing: .06em;
+  color: #b45a20;
+  margin: 0 0 12px;
+}
+.poster-brand-row svg { width: 15px; height: 15px; color: #e07630; }
+
+.pet-share-photo-wrap {
+  width: 100%;
+  height: clamp(160px, 24dvh, 215px);
+  border-radius: 20px;
+  overflow: hidden;
+  background: linear-gradient(145deg, #f6dfc6, #eab98f);
+  position: relative;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 8px 20px -8px rgba(74, 43, 24, 0.2);
+}
+.pet-share-photo-wrap svg { width: 44px; height: 44px; color: rgba(156, 66, 31, 0.32); }
+.pet-share-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 36%;
+  display: block;
+}
+
+.pet-share-details {
+  margin-top: 14px;
+  padding: 13px 14px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.84);
+  border: 1px solid rgba(224, 126, 56, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.pet-share-meta { min-width: 0; }
+.poster-kicker {
+  margin: 0 0 3px !important;
+  font-size: .7rem !important;
+  font-weight: 800;
+  letter-spacing: .08em;
+  color: #c66322 !important;
+}
+.pet-share-meta h3 {
+  margin: 0 0 4px;
+  font-family: var(--app-display, 'Noto Serif TC', Georgia, serif);
+  font-size: clamp(1.35rem, 5.5vw, 1.7rem);
+  font-weight: 900;
+  color: var(--app-ink);
+  overflow-wrap: anywhere;
+}
+.pet-share-meta p {
+  margin: 2px 0;
+  font-size: .8rem;
+  font-weight: 600;
+  color: var(--app-muted);
+  overflow-wrap: anywhere;
+}
+.pet-share-qr {
+  display: block;
+  width: min(30%, 104px);
+  height: auto;
+  flex: none;
+  background: #fff;
+  border-radius: 12px;
+  image-rendering: pixelated;
+  box-shadow: 0 4px 12px rgba(74, 43, 24, 0.1);
+}
+
+.pet-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.pet-action-button {
+  min-height: 46px;
+  padding: 8px 15px;
+  border-radius: 16px;
+  border: 1px solid rgba(214, 126, 62, 0.25);
+  background: #ffffff;
+  color: #5c3720;
+  text-decoration: none;
+  font: inherit;
+  font-size: .88rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 160ms ease, transform 140ms ease, box-shadow 160ms ease;
+}
+.pet-action-button:hover { background: #fff3e2; }
+.pet-action-button:active { transform: scale(0.97); }
+.pet-action-button.primary {
+  background: linear-gradient(135deg, #e27832 0%, var(--app-cta-end) 100%);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 10px 22px -6px rgba(200, 88, 29, 0.4);
+}
+.pet-action-button.primary:hover {
+  background: linear-gradient(135deg, #e8803b 0%, #cf5f23 100%);
+}
+.pet-action-button.primary:disabled {
+  cursor: default;
+  background: #e9ded3;
+  border-color: #e9ded3;
+  color: #705a4b;
+  box-shadow: none;
+}
+.pet-action-button.wide { display: flex; width: 100%; margin-top: 14px; min-height: 50px; }
+.pet-action-feedback { margin: 10px 0 0; min-height: 1.3em; color: var(--app-accent); font-size: .86rem; font-weight: 700; }
+.pet-share-fallback {
+  width: 100%;
+  margin: 8px 0 0;
+  padding: 9px 12px;
+  border: 1px solid rgba(214, 126, 62, 0.28);
+  border-radius: 12px;
+  background: white;
+  color: var(--app-ink);
+  font: inherit;
+  font-size: .86rem;
+}
+
+.pet-apply-progress {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: .84rem;
+  font-weight: 700;
+  color: var(--app-muted);
+  padding: 6px 0 11px;
+  font-variant-numeric: tabular-nums;
+}
+.pet-apply-progress progress { flex: 1; min-width: 50px; height: 8px; accent-color: #d66a24; }
+.pet-apply-check {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  padding: 13px 14px;
+  min-height: 54px;
+  margin: 8px 0;
+  border: 1px solid rgba(214, 126, 62, 0.2);
+  border-radius: 18px;
+  background: #ffffff;
+  line-height: 1.44;
+  font-size: .9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+.pet-apply-check:hover { background: #fff8ed; }
+.pet-apply-check input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: #b8521b; }
+.pet-apply-check:has(input:checked) { border-color: #d66a24; background: #ffebd6; color: #5c2d12; }

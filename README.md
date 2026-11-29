@@ -34,6 +34,13 @@ python -m backend
 
 Python 服務預設使用 `mongodb://127.0.0.1:27017`，也可透過 `ADOPTION_MONGO_URI` 設定資料庫連線。測試帳戶在新環境建立。
 
+在專案根目錄可安裝測試依賴並執行後端測試。
+
+```sh
+python -m pip install -r requirements-test.txt
+python -m unittest discover -s backend -t .
+```
+
 ## 原始碼和資料
 
 | 位置 | 內容 |

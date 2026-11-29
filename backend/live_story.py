@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from html.parser import HTMLParser
 from http.client import HTTPException
+from threading import BoundedSemaphore, Lock
 from time import monotonic, time
 from urllib.error import URLError
 from urllib.parse import urlsplit
@@ -21,8 +22,14 @@ PROFILE_URLS = {
     'love_cats': r'https://www\.lovecatshk\.com/cats/[^/?#]+/?',
 }
 MAX_BYTES = 1_500_000
+MAX_CONCURRENT_FETCHES = 4
+SLOT_TIMEOUT_SECONDS = 2.0
 BLOCK = {'p', 'div', 'li', 'section', 'article', 'td', 'th', 'tr', 'dt', 'dd', 'h1', 'h2', 'h3', 'h4', 'h5'}
 VOID = {'br', 'hr', 'img', 'meta', 'link', 'input', 'source', 'area', 'base', 'col', 'embed', 'param', 'track', 'wbr'}
+
+_FETCH_SLOTS = BoundedSemaphore(MAX_CONCURRENT_FETCHES)
+_KEY_LOCKS_GUARD = Lock()
+_KEY_LOCKS: dict[tuple, Lock] = {}
 
 
 class StoryText(HTMLParser):
@@ -128,29 +135,51 @@ class PublisherRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, url)
 
 
+def _fetch_live_page(org, url, name):
+    if not _FETCH_SLOTS.acquire(timeout=SLOT_TIMEOUT_SECONDS):
+        return None
+    try:
+        req = Request(url, headers={'User-Agent': 'WaitingForHomeHK/1.0', 'Accept': 'text/html',
+                                    'Accept-Language': 'zh-HK,zh-TW;q=0.9,en;q=0.8'})
+        deadline = monotonic() + 6
+        try:
+            with build_opener(PublisherRedirect).open(req, timeout=4) as response:
+                if not allowed(response.url, org) or response.headers.get_content_type() not in {'text/html', 'application/xhtml+xml'}:
+                    return None
+                raw = bytearray()
+                while True:
+                    chunk = response.read1(32_768)
+                    if len(raw) + len(chunk) > MAX_BYTES or monotonic() > deadline:
+                        return None
+                    if not chunk:
+                        break
+                    raw.extend(chunk)
+                lines = extract(raw.decode(response.headers.get_content_charset() or 'utf-8', errors='replace'), org, name)
+        except (OSError, ValueError, LookupError, URLError, HTTPException):
+            return None
+        return (lines, datetime.now(timezone.utc).isoformat()) if lines else None
+    finally:
+        _FETCH_SLOTS.release()
+
+
 @lru_cache(maxsize=128)
+def _cached_retrieve(org, url, name, period):
+    return _fetch_live_page(org, url, name)
+
+
 def retrieve(org, url, name, period):
     if not allowed(url, org):
         return None
-    req = Request(url, headers={'User-Agent': 'WaitingForHomeHK/1.0', 'Accept': 'text/html',
-                                'Accept-Language': 'zh-HK,zh-TW;q=0.9,en;q=0.8'})
-    deadline = monotonic() + 6
-    try:
-        with build_opener(PublisherRedirect).open(req, timeout=4) as response:
-            if not allowed(response.url, org) or response.headers.get_content_type() not in {'text/html', 'application/xhtml+xml'}:
-                return None
-            raw = bytearray()
-            while True:
-                chunk = response.read1(32_768)
-                if len(raw) + len(chunk) > MAX_BYTES or monotonic() > deadline:
-                    return None
-                if not chunk:
-                    break
-                raw.extend(chunk)
-            lines = extract(raw.decode(response.headers.get_content_charset() or 'utf-8', errors='replace'), org, name)
-    except (OSError, ValueError, LookupError, URLError, HTTPException):
-        return None
-    return (lines, datetime.now(timezone.utc).isoformat()) if lines else None
+    key = (org, url, name, period)
+    with _KEY_LOCKS_GUARD:
+        if len(_KEY_LOCKS) > 256:
+            _KEY_LOCKS.clear()
+        key_lock = _KEY_LOCKS.setdefault(key, Lock())
+    with key_lock:
+        return _cached_retrieve(org, url, name, period)
+
+
+retrieve.cache_clear = _cached_retrieve.cache_clear
 
 
 def refresh_story(story, obs):

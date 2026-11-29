@@ -1,24 +1,33 @@
+import hashlib
 import os
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlencode
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pymongo.errors import PyMongoError
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .accounts_api import router as accounts_router
-from .catalog import MEDIA, Catalogue
+from .catalog import Catalogue
 from .research_api import router as research_router
 
 
 BACKEND = Path(__file__).resolve().parent
 ROOT = BACKEND.parent
 STATIC = ROOT / 'static'
+SNAPSHOT_CACHE_CONTROL = 'public, max-age=300, stale-while-revalidate=3600'
+SNAPSHOT_ETAG_VERSION = '2'
+STATIC_IMMUTABLE_CACHE = 'public, max-age=31536000, immutable'
+STATIC_DEFAULT_CACHE = 'public, max-age=3600'
+SNAPSHOT_API_PATHS = {'/api/overview', '/api/dashboard', '/api/research', '/api/listings'}
+
 catalogue = Catalogue(
     os.environ.get('ADOPTION_MONGO_URI', 'mongodb://127.0.0.1:27017'),
     os.environ.get('ADOPTION_DB_NAME', 'waiting_for_home_20261123'),
@@ -27,16 +36,22 @@ catalogue = Catalogue(
 )
 Species = Literal['', 'cat', 'dog']
 BrowseStatus = Literal['listed', 'adopted', 'all']
+accounts_api = accounts_router(catalogue)
 
 
 @asynccontextmanager
 async def lifespan(_app):
+    try:
+        catalogue.ensure_indexes()
+        accounts_api.ensure_indexes()
+    except PyMongoError:
+        pass
     yield
     catalogue.client.close()
 
 
 app = FastAPI(title='等一個家｜手機 Demo', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-app.add_middleware(GZipMiddleware, minimum_size=1400)
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 
 def test_origin_host(origin):
@@ -50,6 +65,34 @@ def test_origin_host(origin):
     return match[1]
 
 
+def is_snapshot_api_request(request: Request) -> bool:
+    if request.method not in {'GET', 'HEAD'}:
+        return False
+    path = request.url.path
+    if path in SNAPSHOT_API_PATHS:
+        return True
+    if re.fullmatch(r'/api/listings/[^/]+', path):
+        return True
+    if re.fullmatch(r'/api/listings/[^/]+/story', path):
+        refresh = request.query_params.get('refresh', '').strip().lower()
+        return refresh not in {'1', 'true', 'yes', 'on', 't', 'y'}
+    return False
+
+
+def build_snapshot_etag(request: Request, release_date: str, has_photos: bool) -> str:
+    # FastAPI takes the last value for each scalar query parameter.
+    canonical_query = urlencode(sorted(request.query_params.items()))
+    raw = f'{SNAPSHOT_ETAG_VERSION}:{release_date}:{int(has_photos)}:{request.url.path}?{canonical_query}'.encode('utf-8')
+    digest = hashlib.sha256(raw).hexdigest()[:24]
+    return f'W/"{digest}"'
+
+
+def etag_matches(header_value: str, current_etag: str) -> bool:
+    if not header_value:
+        return False
+    return any(token.strip() == current_etag for token in header_value.split(','))
+
+
 test_host = test_origin_host(os.environ.get('ADOPTION_TEST_ORIGIN', '').strip())
 configured_hosts = os.environ.get('ADOPTION_ALLOWED_HOSTS', '127.0.0.1,localhost')
 allowed_hosts = [host.strip() for host in configured_hosts.split(',') if host.strip()]
@@ -57,12 +100,12 @@ if test_host:
     allowed_hosts.append(test_host)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts, www_redirect=test_host is None)
 app.mount('/static', StaticFiles(directory=STATIC), name='static')
-app.include_router(accounts_router(catalogue))
+app.include_router(accounts_api)
 app.include_router(research_router(catalogue))
 
 
 @app.middleware('http')
-async def same_origin_writes(request, call_next):
+async def same_origin_and_caching(request: Request, call_next):
     # The tunnel terminates HTTPS and preserves the public Host. Its loopback
     # upstream is plain HTTP; callers cannot select an origin via proxy headers.
     host = request.headers.get('host', '').lower()
@@ -76,9 +119,34 @@ async def same_origin_writes(request, call_next):
         expected_origin = f'https://{test_host}' if is_test_host else f'{request.url.scheme}://{request.url.netloc}'
         if origin and origin != expected_origin:
             return JSONResponse({'detail': '請在《等一個家》Demo 內操作。'}, status_code=403)
+
+    path = request.url.path
+    snapshot_etag = None
+    if not is_test_host and is_snapshot_api_request(request):
+        try:
+            release_date, has_photos = await run_in_threadpool(catalogue.release_tag)
+            snapshot_etag = build_snapshot_etag(request, release_date, has_photos)
+            if etag_matches(request.headers.get('if-none-match', ''), snapshot_etag):
+                return Response(
+                    status_code=304,
+                    headers={'ETag': snapshot_etag, 'Cache-Control': SNAPSHOT_CACHE_CONTROL},
+                )
+        except (PyMongoError, LookupError):
+            snapshot_etag = None
+
     response = await call_next(request)
-    if request.url.path.startswith(('/api/account', '/api/auth')):
+    if path.startswith(('/api/account', '/api/auth')):
         response.headers['Cache-Control'] = 'no-store'
+    elif path == '/api/maps-config' or (path.endswith('/story') and not snapshot_etag):
+        response.headers['Cache-Control'] = 'no-store'
+    elif snapshot_etag and response.status_code == 200:
+        response.headers['ETag'] = snapshot_etag
+        response.headers['Cache-Control'] = SNAPSHOT_CACHE_CONTROL
+    elif request.method in {'GET', 'HEAD'} and path.startswith('/static/') and response.status_code == 200:
+        if 'v' in request.query_params:
+            response.headers['Cache-Control'] = STATIC_IMMUTABLE_CACHE
+        else:
+            response.headers.setdefault('Cache-Control', STATIC_DEFAULT_CACHE)
     return response
 
 
@@ -99,7 +167,8 @@ def index():
 
 @app.get('/manifest.webmanifest')
 def manifest():
-    return FileResponse(STATIC / 'manifest.webmanifest', media_type='application/manifest+json')
+    return FileResponse(STATIC / 'manifest.webmanifest', media_type='application/manifest+json',
+                        headers={'Cache-Control': 'public, max-age=3600'})
 
 
 @app.get('/sw.js')
@@ -156,8 +225,10 @@ def dashboard(species: Species = '', organisation_id: Annotated[str, Query(max_l
 
 @app.get('/media/{media_id}')
 def media(media_id: str):
-    doc = catalogue.db.media.find_one({'_id': media_id}, MEDIA)
-    file = catalogue.media_path(doc)
+    file = catalogue.media_file(media_id)
     if file is None:
         raise HTTPException(404, '找不到可檢視的照片。')
-    return FileResponse(file, headers={'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff'})
+    return FileResponse(
+        file,
+        headers={'Cache-Control': 'private, max-age=86400, immutable', 'X-Content-Type-Options': 'nosniff'},
+    )

@@ -1,5 +1,10 @@
 import './vendor/leaflet/leaflet.js';
-import { createAerialLayer } from './hk-aerial.js';
+import { ensureStylesheet } from './dom.js?v=29';
+import { createAerialLayer } from './hk-aerial.js?v=29';
+
+export function ensureLeafletStyles() {
+  return ensureStylesheet('/static/vendor/leaflet/leaflet.css', 'waiting-for-home-leaflet-css');
+}
 
 // Both basemaps and the centre pins use the same geographic coordinates.
 export function createStreetMap(canvas, points, selected, makePin, onUnavailable, onNotice) {
@@ -101,18 +106,27 @@ export function createStreetMap(canvas, points, selected, makePin, onUnavailable
       map.setView(pins[0]?.marker.getLatLng() || [22.345, 114.155], pins.length ? 14 : 10, {animate: false});
     }
   }
+  function syncSize() {
+    if (!disposed && canvas.clientWidth && canvas.clientHeight) {
+      map.invalidateSize({pan: false});
+    }
+  }
   updateSelection(selected);
   if (selected) focus(selected);
   else fit();
-  const resize = new ResizeObserver(() => {
-    if (canvas.clientWidth && canvas.clientHeight) map.invalidateSize({pan: false});
-  });
+  const resize = new ResizeObserver(syncSize);
   resize.observe(canvas);
-  return { updateSelection, focus, fit, destroy() {
-    disposed = true;
-    resize.disconnect();
-    if (dialog.open) dialog.close();
-    dialog.remove();
-    map.remove();
-  }};
+  return {
+    updateSelection,
+    focus,
+    fit,
+    resize: syncSize,
+    destroy() {
+      disposed = true;
+      resize.disconnect();
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      map.remove();
+    },
+  };
 }

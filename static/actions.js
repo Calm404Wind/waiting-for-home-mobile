@@ -1,4 +1,18 @@
-import qrCode from './qr.js';
+import { ASSET_VERSION, el as makeElement, ensureStylesheet } from './dom.js?v=29';
+import { ICONS } from './icons.js?v=29';
+
+let qrModulePromise = null;
+function loadQrCode() {
+  if (!qrModulePromise) {
+    qrModulePromise = import(`./qr.js?v=${ASSET_VERSION}`)
+      .then(mod => mod.default)
+      .catch(error => {
+        qrModulePromise = null;
+        throw error;
+      });
+  }
+  return qrModulePromise;
+}
 
 const SPECIES = { cat: '貓咪', dog: '狗狗', other: '其他動物' };
 const HISTORY_KEY = 'waitingForHomePetAction';
@@ -9,259 +23,9 @@ const PREPARATION = [
   '已備妥窗網防護並獲家人／業主同意',
 ];
 
-const PAW_SVG = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><ellipse cx="12" cy="15.3" rx="5.2" ry="4.3"/><ellipse cx="5.5" cy="10" rx="2.1" ry="2.7"/><ellipse cx="18.5" cy="10" rx="2.1" ry="2.7"/><ellipse cx="9.2" cy="5.7" rx="2" ry="2.6"/><ellipse cx="14.8" cy="5.7" rx="2" ry="2.6"/></svg>`;
-
-const STYLES = `
-.pet-action-sheet {
-  width: min(100%, 480px);
-  max-width: none;
-  max-height: min(92dvh, 800px);
-  box-sizing: border-box;
-  margin: 0 auto;
-  inset: auto 0 0;
-  position: fixed;
-  border: 1px solid rgba(224, 126, 56, 0.22);
-  border-bottom: 0;
-  border-radius: 30px 30px 0 0;
-  background: #fff8ec;
-  color: #4a3b32;
-  padding: 0;
-  box-shadow: 0 -18px 56px rgba(52, 28, 16, 0.28);
-  overscroll-behavior: contain;
-}
-.pet-action-sheet::before {
-  content: '';
-  display: block;
-  width: 42px;
-  height: 4px;
-  border-radius: 999px;
-  background: #dfc3a6;
-  margin: 10px auto 0;
-}
-.pet-action-sheet::backdrop {
-  background: rgba(46, 29, 20, 0.54);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
-.pet-action-sheet * { box-sizing: border-box; }
-.pet-action-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 20px 12px;
-  border-bottom: 1px solid rgba(224, 126, 56, 0.16);
-}
-.pet-action-head h2 {
-  margin: 0;
-  font-family: var(--app-display, 'Noto Serif TC', Georgia, serif);
-  font-size: 1.18rem;
-  font-weight: 900;
-}
-.pet-action-dismiss {
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  width: 42px;
-  height: 42px;
-  padding: 0;
-  border: 1px solid rgba(224, 126, 56, 0.22);
-  border-radius: 50%;
-  background: #ffffff;
-  color: #54392c;
-  font-size: 1.35rem;
-  transition: background-color 160ms ease, transform 140ms ease;
-}
-.pet-action-dismiss:hover { background: #fde6cf; }
-.pet-action-dismiss:active { transform: scale(0.95); }
-.pet-action-body { padding: 16px 20px max(24px, env(safe-area-inset-bottom, 0px)); }
-.pet-action-note { color: #766255; font-size: .86rem; line-height: 1.55; margin: 0 0 12px; }
-
-/* Figma Make Share Poster Card */
-.pet-share-poster {
-  position: relative;
-  margin: 0 0 14px;
-  padding: 18px;
-  background:
-    radial-gradient(circle at 50% -20%, rgba(244, 162, 97, 0.34), transparent 14rem),
-    linear-gradient(165deg, #fff5e5 0%, #fde8cc 100%);
-  border: 1px solid rgba(214, 112, 42, 0.24);
-  border-radius: 26px;
-  overflow: hidden;
-  box-shadow: 0 12px 28px -10px rgba(92, 58, 36, 0.18);
-}
-.poster-brand-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: .74rem;
-  font-weight: 800;
-  letter-spacing: .06em;
-  color: #b45a20;
-  margin: 0 0 12px;
-}
-.poster-brand-row svg { width: 15px; height: 15px; color: #e07630; }
-
-.pet-share-photo-wrap {
-  width: 100%;
-  height: clamp(160px, 24dvh, 215px);
-  border-radius: 20px;
-  overflow: hidden;
-  background: linear-gradient(145deg, #f6dfc6, #eab98f);
-  position: relative;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 8px 20px -8px rgba(74, 43, 24, 0.2);
-}
-.pet-share-photo-wrap svg { width: 44px; height: 44px; color: rgba(156, 66, 31, 0.32); }
-.pet-share-photo {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center 36%;
-  display: block;
-}
-
-.pet-share-details {
-  margin-top: 14px;
-  padding: 13px 14px;
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.84);
-  border: 1px solid rgba(224, 126, 56, 0.16);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.pet-share-meta { min-width: 0; }
-.poster-kicker {
-  margin: 0 0 3px !important;
-  font-size: .7rem !important;
-  font-weight: 800;
-  letter-spacing: .08em;
-  color: #c66322 !important;
-}
-.pet-share-meta h3 {
-  margin: 0 0 4px;
-  font-family: var(--app-display, 'Noto Serif TC', Georgia, serif);
-  font-size: clamp(1.35rem, 5.5vw, 1.7rem);
-  font-weight: 900;
-  color: #4a3b32;
-  overflow-wrap: anywhere;
-}
-.pet-share-meta p {
-  margin: 2px 0;
-  font-size: .8rem;
-  font-weight: 600;
-  color: #766255;
-  overflow-wrap: anywhere;
-}
-.pet-share-qr {
-  display: block;
-  width: min(30%, 104px);
-  height: auto;
-  flex: none;
-  background: #fff;
-  border-radius: 12px;
-  image-rendering: pixelated;
-  box-shadow: 0 4px 12px rgba(74, 43, 24, 0.1);
-}
-
-.pet-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
-.pet-action-button {
-  min-height: 46px;
-  padding: 8px 15px;
-  border-radius: 16px;
-  border: 1px solid rgba(214, 126, 62, 0.25);
-  background: #ffffff;
-  color: #5c3720;
-  text-decoration: none;
-  font: inherit;
-  font-size: .88rem;
-  font-weight: 800;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  cursor: pointer;
-  transition: background-color 160ms ease, transform 140ms ease, box-shadow 160ms ease;
-}
-.pet-action-button:hover { background: #fff3e2; }
-.pet-action-button:active { transform: scale(0.97); }
-.pet-action-button.primary {
-  background: linear-gradient(135deg, #e27832 0%, #c8581d 100%);
-  border-color: transparent;
-  color: #ffffff;
-  box-shadow: 0 10px 22px -6px rgba(200, 88, 29, 0.4);
-}
-.pet-action-button.primary:hover {
-  background: linear-gradient(135deg, #e8803b 0%, #cf5f23 100%);
-}
-.pet-action-button.primary:disabled {
-  cursor: default;
-  background: #e9ded3;
-  border-color: #e9ded3;
-  color: #705a4b;
-  box-shadow: none;
-}
-.pet-action-button.wide { display: flex; width: 100%; margin-top: 14px; min-height: 50px; }
-.pet-action-feedback { margin: 10px 0 0; min-height: 1.3em; color: #9c421f; font-size: .86rem; font-weight: 700; }
-.pet-share-fallback {
-  width: 100%;
-  margin: 8px 0 0;
-  padding: 9px 12px;
-  border: 1px solid rgba(214, 126, 62, 0.28);
-  border-radius: 12px;
-  background: white;
-  color: #4a3b32;
-  font: inherit;
-  font-size: .86rem;
-}
-
-.pet-apply-progress {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  font-size: .84rem;
-  font-weight: 700;
-  color: #766255;
-  padding: 6px 0 11px;
-  font-variant-numeric: tabular-nums;
-}
-.pet-apply-progress progress { flex: 1; min-width: 50px; height: 8px; accent-color: #d66a24; }
-.pet-apply-check {
-  display: flex;
-  gap: 11px;
-  align-items: center;
-  padding: 13px 14px;
-  min-height: 54px;
-  margin: 8px 0;
-  border: 1px solid rgba(214, 126, 62, 0.2);
-  border-radius: 18px;
-  background: #ffffff;
-  line-height: 1.44;
-  font-size: .9rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 160ms ease, border-color 160ms ease;
-}
-.pet-apply-check:hover { background: #fff8ed; }
-.pet-apply-check input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: #b8521b; }
-.pet-apply-check:has(input:checked) { border-color: #d66a24; background: #ffebd6; color: #5c2d12; }
-`;
-
 let activeSheet;
 let pendingApplication;
 let sheetSequence = 0;
-
-function makeElement(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
 
 function button(text, variant, onClick) {
   const control = makeElement('button', `pet-action-button ${variant}`.trim(), text);
@@ -283,11 +47,7 @@ function safeUrl(value, media = false) {
 }
 
 function makeSheet(title) {
-  if (!document.getElementById('pet-action-styles')) {
-    const style = makeElement('style', '', STYLES);
-    style.id = 'pet-action-styles';
-    document.head.append(style);
-  }
+  ensureStylesheet('/static/actions.css', 'pet-action-styles').catch(() => {});
   const previousFocus = document.activeElement;
   activeSheet?.close();
   const dialog = makeElement('dialog', 'pet-action-sheet');
@@ -348,7 +108,7 @@ function makeSheet(title) {
   return { dialog, body, dismiss };
 }
 
-function qrCanvas(url, cellSize = 5) {
+function qrCanvas(qrCode, url, cellSize = 5) {
   const matrix = qrCode(0, 'M');
   matrix.addData(url);
   matrix.make();
@@ -441,8 +201,17 @@ async function savePoster({ name, facts, organisation, photo, code }, feedback) 
   }
 }
 
-export function openShare(item) {
+let pendingShare = false;
+export async function openShare(item) {
   if (typeof item?.id !== 'string' || !/^listing_[\w-]{1,200}$/.test(item.id)) return false;
+  if (pendingShare) return false;
+  pendingShare = true;
+  let qrCode;
+  try {
+    qrCode = await loadQrCode();
+  } finally {
+    pendingShare = false;
+  }
   const demoUrl = new URL('/', location.origin);
   demoUrl.searchParams.set('animal', item.id);
   const name = item.name || '名稱未公佈';
@@ -452,20 +221,20 @@ export function openShare(item) {
   const imageUrl =
     safeUrl(item.photo_url, true) || (item.photos || []).map(p => safeUrl(p.url, true)).find(Boolean);
   const onThisDevice = /^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(location.hostname);
-  const code = qrCanvas(onThisDevice && original ? original : demoUrl.href);
+  const code = qrCanvas(qrCode, onThisDevice && original ? original : demoUrl.href);
 
   const { dialog, body } = makeSheet('分享資料卡');
   const poster = makeElement('div', 'pet-share-poster');
 
   const brand = makeElement('p', 'poster-brand-row');
   const pawHolder = makeElement('span');
-  pawHolder.innerHTML = PAW_SVG;
+  pawHolder.innerHTML = ICONS.paw;
   brand.append(pawHolder.firstElementChild, document.createTextNode('等一個家'));
   poster.append(brand);
 
   const photoWrap = makeElement('div', 'pet-share-photo-wrap');
   const fallbackPaw = makeElement('span');
-  fallbackPaw.innerHTML = PAW_SVG;
+  fallbackPaw.innerHTML = ICONS.paw;
   photoWrap.append(fallbackPaw.firstElementChild);
 
   let photo;

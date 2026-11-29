@@ -1,14 +1,49 @@
 const CACHE_PREFIX = 'waiting-for-home-mobile-';
-const APP_CACHE = `${CACHE_PREFIX}v26`;
+const APP_CACHE = `${CACHE_PREFIX}v29`;
 // Let the access gateway handle every navigation and resource on test tunnels.
 // A cached shell can hide the login page when the group session expires.
 const isTestTunnel = self.location.hostname.endsWith('.trycloudflare.com');
-const SHELL = ['/', '/manifest.webmanifest',
-  '/static/app.css', '/static/mobile.js', '/static/swipe.js',
-  '/static/insights.js', '/static/profile.js', '/static/icon-192.png', '/static/icon-512.png',
-  '/static/icon-maskable-512.png', '/static/nav-icons.png', '/static/account.js', '/static/actions.js',
-  '/static/qr.js', '/static/learn.js', '/static/street-map.js', '/static/hk-aerial.js', '/static/wait-labels.js',
-  '/static/vendor/leaflet/leaflet.js', '/static/vendor/leaflet/leaflet.css', '/static/landsd-logo.jpg'];
+
+// Only precache the minimal initial boot shell during SW install.
+const SHELL = [
+  '/',
+  '/manifest.webmanifest',
+  '/static/app.css',
+  '/static/dom.js',
+  '/static/icons.js',
+  '/static/mobile.js',
+  '/static/account.js',
+  '/static/learn.js',
+  '/static/icon-192.png',
+  '/static/icon-512.png',
+  '/static/icon-maskable-512.png',
+];
+
+// On-demand feature modules, extracted CSS, and map assets are cached lazily when visited.
+const LAZY_ASSETS = [
+  '/static/account.css',
+  '/static/actions.css',
+  '/static/swipe.css',
+  '/static/insights.css',
+  '/static/profile.css',
+  '/static/swipe.js',
+  '/static/insights.js',
+  '/static/profile.js',
+  '/static/actions.js',
+  '/static/qr.js',
+  '/static/street-map.js',
+  '/static/hk-aerial.js',
+  '/static/wait-labels.js',
+  '/static/vendor/leaflet/leaflet.js',
+  '/static/vendor/leaflet/leaflet.css',
+  '/static/landsd-logo.jpg',
+];
+
+const CACHEABLE = new Set([...SHELL, ...LAZY_ASSETS]);
+
+function isCacheableStaticPath(pathname) {
+  return CACHEABLE.has(pathname) || pathname.startsWith('/static/vendor/leaflet/images/');
+}
 
 self.addEventListener('install', event => {
   if (isTestTunnel) {
@@ -29,7 +64,7 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   if (event.request.mode === 'navigate' && (url.searchParams.has('animal') || url.searchParams.has('resume'))) return;
   const shellUrl = url.pathname;
-  if (!SHELL.includes(shellUrl)) return;
+  if (!isCacheableStaticPath(shellUrl)) return;
   event.respondWith(fetch(event.request).then(async response => {
     if (response.ok) {
       const cache = await caches.open(APP_CACHE);

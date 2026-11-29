@@ -16,9 +16,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@600;700;900&display=swap">
-  <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="/static/app.css?v=22">
-  <script type="module" src="/static/mobile.js?v=26"></script>
+  <link rel="stylesheet" href="/static/app.css?v=29">
+  <script type="module" src="/static/mobile.js?v=29"></script>
 </head>
 <body>
   <div class="iphone-stage">
@@ -126,7 +125,7 @@
         <div class="home-stats-col">
           <div id="home-status" class="home-status" role="status"></div>
 
-          <div class="stats-section" id="home-totals" hidden>
+          <div class="stats-section" id="home-totals" data-loading="true" aria-busy="true">
             <div class="stats-heading">
               <div>
                 <h2>全港領養概況</h2>
@@ -184,13 +183,13 @@
             </div>
           </div>
 
-          <div class="home-story" id="home-story" hidden>
+          <div class="home-story" id="home-story" data-loading="true" aria-busy="true">
             <div class="section-head-row">
               <h2>從等待到有家</h2>
             </div>
             <button type="button" id="story-button" class="success-story">
               <span class="story-photo">
-                <img id="story-photo" alt="" width="240" height="240" referrerpolicy="no-referrer">
+                <img id="story-photo" alt="" width="240" height="240" referrerpolicy="no-referrer" hidden>
               </span>
               <span class="story-copy">
                 <small id="story-organisation"></small>

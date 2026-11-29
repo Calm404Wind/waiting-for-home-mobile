@@ -1,0 +1,480 @@
+import tempfile
+import threading
+import time
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from . import live_story, research_api
+from .accounts_api import AuthRateLimiter, COOKIE, hash_token, router as accounts_router
+from .catalog import Catalogue, HERO_LISTING, RUNTIME_INDEXES
+
+
+class FakeCursor:
+    def __init__(self, rows):
+        self._rows = [dict(row) for row in rows]
+        self.limit_calls = []
+        self.skip_calls = []
+
+    def sort(self, spec, direction=None):
+        if isinstance(spec, str):
+            spec = [(spec, direction or 1)]
+        result = list(self._rows)
+        for field, order in reversed(spec):
+            result.sort(key=lambda item: (item.get(field) is None, item.get(field) or ''), reverse=(order == -1))
+        clone = FakeCursor(result)
+        clone.limit_calls = self.limit_calls
+        clone.skip_calls = self.skip_calls
+        return clone
+
+    def skip(self, offset):
+        self.skip_calls.append(offset)
+        clone = FakeCursor(self._rows[offset:])
+        clone.limit_calls = self.limit_calls
+        clone.skip_calls = self.skip_calls
+        return clone
+
+    def limit(self, count):
+        self.limit_calls.append(count)
+        clone = FakeCursor(self._rows[:count])
+        clone.limit_calls = self.limit_calls
+        clone.skip_calls = self.skip_calls
+        return clone
+
+    def __iter__(self):
+        return iter(self._rows)
+
+    def __enter__(self):
+        return iter(self._rows)
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+def _matches(doc, predicate):
+    for key, expected in (predicate or {}).items():
+        if key == '$or':
+            if not any(_matches(doc, branch) for branch in expected):
+                return False
+            continue
+        actual = doc
+        for part in key.split('.'):
+            actual = actual.get(part) if isinstance(actual, dict) else None
+        if isinstance(expected, dict):
+            if '$in' in expected and actual not in expected['$in']:
+                return False
+            if '$nin' in expected and actual in expected['$nin']:
+                return False
+            if '$gt' in expected and not (actual is not None and actual > expected['$gt']):
+                return False
+            if '$type' in expected and expected['$type'] == 'string' and not isinstance(actual, str):
+                return False
+        elif isinstance(actual, list):
+            if expected not in actual:
+                return False
+        elif actual != expected:
+            return False
+    return True
+
+
+class FakeCollection:
+    def __init__(self, docs=()):
+        self.docs = [dict(doc) for doc in docs]
+        self.find_calls = 0
+        self.find_one_calls = 0
+        self.count_calls = 0
+        self.created_indexes = []
+        self.last_cursor = None
+
+    def create_index(self, keys, **kwargs):
+        self.created_indexes.append((keys, kwargs))
+        return kwargs.get('name') or str(keys)
+
+    def find(self, predicate=None, _projection=None):
+        self.find_calls += 1
+        matched = [doc for doc in self.docs if _matches(doc, predicate)]
+        self.last_cursor = FakeCursor(matched)
+        return self.last_cursor
+
+    def find_one(self, predicate=None, _projection=None, sort=None):
+        self.find_one_calls += 1
+        matched = [doc for doc in self.docs if _matches(doc, predicate)]
+        if sort:
+            matched = list(FakeCursor(matched).sort(sort))
+        return dict(matched[0]) if matched else None
+
+    def count_documents(self, predicate=None):
+        self.count_calls += 1
+        return sum(1 for doc in self.docs if _matches(doc, predicate))
+
+    def distinct(self, field, predicate=None):
+        values = []
+        for doc in self.docs:
+            if _matches(doc, predicate) and field in doc:
+                val = doc[field]
+                if val not in values:
+                    values.append(val)
+        return values
+
+    def insert_one(self, doc):
+        self.docs.append(dict(doc))
+
+
+class FakeDB:
+    def __init__(self, collections=None):
+        self._collections = collections or {}
+
+    def __getattr__(self, name):
+        return self._collections.setdefault(name, FakeCollection())
+
+    def __getitem__(self, name):
+        return self._collections.setdefault(name, FakeCollection())
+
+
+def _build_fixture_db():
+    releases = FakeCollection([
+        {'_id': 'rel_20261123', 'catalogue_as_of': '2026-11-23', 'run_ids': ['run_nov']},
+    ])
+    organisations = FakeCollection([
+        {'_id': 'kirstens_zoo', 'name': "Kirsten's Zoo", 'website_url': 'https://kirstenszoo.com/'},
+        {'_id': 'spca', 'name': '香港愛護動物協會', 'website_url': 'https://www.spca.org.hk/'},
+    ])
+    centres = FakeCollection([
+        {'_id': 'centre_wanchai', 'name': '灣仔中心', 'organisation_id': 'spca',
+         'public_address': '灣仔運盛街 5 號', 'source_url': 'https://www.spca.org.hk/centres'},
+    ])
+    listings = FakeCollection([
+        {'_id': HERO_LISTING, 'organisation_id': 'kirstens_zoo', 'group_kind': 'single', 'identity_review': {}},
+        {'_id': 'listing_spca_young', 'organisation_id': 'spca', 'group_kind': 'single', 'identity_review': {}},
+        {'_id': 'listing_spca_senior', 'organisation_id': 'spca', 'group_kind': 'single', 'identity_review': {}},
+    ])
+    observations = FakeCollection([
+        {
+            '_id': 'obs_hero', 'listing_id': HERO_LISTING, 'organisation_id': 'kirstens_zoo',
+            'run_id': 'run_nov', 'snapshot_date': '2026-11-23', 'visibility': 'seen',
+            'name': 'Verity', 'species': 'cat', 'adoption_status': 'listed',
+            'age_range_years': {'min': 2.0, 'max': 2.0}, 'breed_raw': 'Domestic Short Hair Mix',
+            'sex': 'female', 'centre_id': None, 'identity_confidence': 'verified',
+            'source_url': 'https://kirstenszoo.com/animals/verity/',
+            'source_values_raw': {'age_raw': '2 years', 'description_excerpt': 'Gentle indoor cat rescued on 2025-11-23.'},
+        },
+        {
+            '_id': 'obs_young', 'listing_id': 'listing_spca_young', 'organisation_id': 'spca',
+            'run_id': 'run_nov', 'snapshot_date': '2026-11-23', 'visibility': 'seen',
+            'name': 'Mochi', 'species': 'cat', 'adoption_status': 'listed',
+            'age_range_years': {'min': 0.3, 'max': 0.5}, 'breed_raw': '唐貓混種',
+            'sex': 'male', 'centre_id': 'centre_wanchai', 'identity_confidence': 'verified',
+            'source_url': 'https://www.spca.org.hk/zh-hant/what-we-do/animals-for-adoption-details?code=101',
+            'source_values_raw': {'age_raw': '4 個月', 'size_raw': '小型'},
+        },
+        {
+            '_id': 'obs_senior', 'listing_id': 'listing_spca_senior', 'organisation_id': 'spca',
+            'run_id': 'run_nov', 'snapshot_date': '2026-11-23', 'visibility': 'seen',
+            'name': 'Bobo', 'species': 'dog', 'adoption_status': 'listed',
+            'age_range_years': {'min': 8.0, 'max': 8.0}, 'breed_raw': '唐狗',
+            'sex': 'male', 'centre_id': 'centre_wanchai', 'identity_confidence': 'verified',
+            'source_url': 'https://www.spca.org.hk/zh-hant/what-we-do/animals-for-adoption-details?code=102',
+            'source_values_raw': {'age_raw': '8 歲', 'size_raw': '中型'},
+        },
+    ])
+    media = FakeCollection([
+        {
+            '_id': 'media_hero_1', 'observation_id': 'obs_hero', 'photo_order': 0, 'role': 'primary',
+            'archive_relative_path': 'hk_shelter_catalog_2026-11-23/photos/kirstens_zoo/verity.jpg',
+            'source_photo_url': 'https://kirstenszoo.com/wp-content/verity.jpg',
+            'publisher_page_url': 'https://kirstenszoo.com/animals/verity/', 'sha256': 'abc123',
+        },
+    ])
+    metrics = FakeCollection([
+        {'_id': 'm1', 'publisher_id': 'hkscda', 'metric_code': 'adoptions', 'period_label': '2026-10',
+         'species': 'cat', 'value': 12, 'source_url': 'https://hkscda.com/report'},
+    ])
+    return FakeDB({
+        'releases': releases,
+        'organisations': organisations,
+        'centres': centres,
+        'listings': listings,
+        'observations': observations,
+        'media': media,
+        'metrics': metrics,
+        'listing_members': FakeCollection(),
+        'animals': FakeCollection(),
+    })
+
+
+class BackendOptimizationsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.archive_root = Path(self.tmpdir.name) / 'archive'
+        self.data_dir = Path(self.tmpdir.name) / 'data'
+        self.archive_root.mkdir(parents=True, exist_ok=True)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        (self.data_dir / 'centre_coordinates.json').write_text(
+            '{"centre_wanchai": {"short_name": "灣仔", "district_name": "灣仔區", "longitude": 114.18, "latitude": 22.28}}',
+            encoding='utf-8',
+        )
+        (self.data_dir / 'districts.geojson').write_text('{"type": "FeatureCollection", "features": []}', encoding='utf-8')
+        self.fake_db = _build_fixture_db()
+        self.account_db = FakeDB()
+
+        client = MagicMock()
+        client.__getitem__.side_effect = lambda name: self.account_db if 'account' in name else self.fake_db
+        with patch('backend.catalog.MongoClient', return_value=client):
+            self.catalogue = Catalogue('mongodb://127.0.0.1:27017', 'waiting_for_home_20261123', self.archive_root, self.data_dir)
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    def test_snapshot_memoization_and_release_invalidation(self):
+        first_overview = self.catalogue.overview()
+        obs_calls_after_first = self.fake_db.observations.count_calls
+        second_overview = self.catalogue.overview()
+        self.assertEqual(first_overview, second_overview)
+        self.assertEqual(self.fake_db.observations.count_calls, obs_calls_after_first)
+
+        first_dash = self.catalogue.dashboard('cat', '')
+        dash_find_calls = self.fake_db.observations.find_calls
+        second_dash = self.catalogue.dashboard('cat', '')
+        self.assertEqual(first_dash, second_dash)
+        self.assertEqual(self.fake_db.observations.find_calls, dash_find_calls)
+
+        # Missing detail returns None and is NOT cached
+        self.assertIsNone(self.catalogue.detail('listing_nonexistent'))
+        detail_calls = self.fake_db.observations.find_calls
+        self.assertIsNone(self.catalogue.detail('listing_nonexistent'))
+        self.assertGreater(self.fake_db.observations.find_calls, detail_calls)
+
+        # Existing detail is memoized
+        hero = self.catalogue.detail(HERO_LISTING)
+        self.assertEqual(hero['name'], 'Verity')
+        detail_hit_calls = self.fake_db.observations.find_calls
+        self.assertEqual(self.catalogue.detail(HERO_LISTING)['name'], 'Verity')
+        self.assertEqual(self.fake_db.observations.find_calls, detail_hit_calls)
+
+        # Research endpoint memoizes via snapshot_memo
+        research_app = research_api.router(self.catalogue)
+        endpoint = next(route.endpoint for route in research_app.routes if getattr(route, 'path', '') == '/api/research')
+        res_one = endpoint(species='', organisation_id='')
+        research_calls = self.fake_db.observations.find_calls
+        res_two = endpoint(species='', organisation_id='')
+        self.assertEqual(res_one, res_two)
+        self.assertEqual(self.fake_db.observations.find_calls, research_calls)
+
+        # Updating release date invalidates _snapshot_cache when release cache expires
+        self.fake_db.releases.docs[0] = {'_id': 'rel_20261201', 'catalogue_as_of': '2026-12-01', 'run_ids': ['run_nov']}
+        self.catalogue._release_cache = (0.0, None)
+        refreshed = self.catalogue.overview()
+        self.assertEqual(refreshed['release_date'], '2026-12-01')
+        self.assertGreater(self.fake_db.observations.count_calls, obs_calls_after_first)
+
+    def test_media_file_positive_only_cache_and_path_traversal_guard(self):
+        # Before photo pack is unpacked, None is returned and NOT cached
+        self.assertFalse(self.catalogue.has_photo_archive())
+        self.assertIsNone(self.catalogue.media_file('media_hero_1'))
+        self.assertEqual(self.fake_db.media.find_one_calls, 1)
+
+        # Unpack photo file later without restarting Catalogue
+        photo_file = self.archive_root / 'hk_shelter_catalog_2026-11-23' / 'photos' / 'kirstens_zoo' / 'verity.jpg'
+        photo_file.parent.mkdir(parents=True, exist_ok=True)
+        photo_file.write_bytes(b'\xff\xd8\xff\xe0fakejpeg')
+        self.catalogue._photo_archive_state = (0.0, False)
+
+        self.assertTrue(self.catalogue.has_photo_archive())
+        resolved = self.catalogue.media_file('media_hero_1')
+        self.assertEqual(resolved, photo_file.resolve())
+        self.assertEqual(self.fake_db.media.find_one_calls, 2)
+
+        # Subsequent lookups hit memory with zero DB queries
+        self.assertEqual(self.catalogue.media_file('media_hero_1'), photo_file.resolve())
+        self.assertEqual(self.fake_db.media.find_one_calls, 2)
+
+        # Path traversal and disallowed pack names are rejected
+        traversal = {'archive_relative_path': 'hk_shelter_catalog_2026-11-23/photos/../../secret.jpg'}
+        bad_pack = {'archive_relative_path': 'untrusted_pack/photos/verity.jpg'}
+        bad_ext = {'archive_relative_path': 'hk_shelter_catalog_2026-11-23/photos/kirstens_zoo/notes.txt'}
+        self.assertIsNone(self.catalogue.media_path(traversal))
+        self.assertIsNone(self.catalogue.media_path(bad_pack))
+        self.assertIsNone(self.catalogue.media_path(bad_ext))
+
+    def test_age_band_pagination_and_matches_limit_optimization(self):
+        young_page = self.catalogue.items('', '', 'listed', '', 1, 1, age_key='young')
+        self.assertEqual(young_page['total'], 1)
+        self.assertEqual([item['id'] for item in young_page['items']], ['listing_spca_young'])
+        self.assertEqual(self.fake_db.observations.last_cursor.limit_calls, [1])
+
+        # Verify /api/account/matches uses count_documents + limit(8) when preferredSize == 'either'
+        token = 'a' * 64
+        self.account_db.users.insert_one({
+            '_id': 'u1', 'display_name': 'Tester', 'provider': 'local',
+            'questionnaire': {'answers': {'preferredSpecies': 'either', 'preferredSize': 'either'}, 'score': 90},
+        })
+        self.account_db.sessions.insert_one({
+            '_id': hash_token(token), 'user_id': 'u1', 'expires_at': datetime.now(timezone.utc) + timedelta(hours=2),
+        })
+        acc_router = accounts_router(self.catalogue)
+        matches_fn = next(route.endpoint for route in acc_router.routes if getattr(route, 'path', '') == '/api/account/matches')
+        req = MagicMock()
+        req.cookies = {COOKIE: token}
+        before_counts = self.fake_db.observations.count_calls
+        payload = matches_fn(req)
+        self.assertEqual(payload['total'], 3)
+        self.assertEqual(len(payload['items']), 3)
+        self.assertGreater(self.fake_db.observations.count_calls, before_counts)
+        self.assertEqual(self.fake_db.observations.last_cursor.limit_calls, [8])
+
+    def test_runtime_and_restore_indexes_cover_hot_queries(self):
+        self.catalogue.ensure_indexes()
+        obs_index_names = {kwargs.get('name') for _, kwargs in self.fake_db.observations.created_indexes}
+        self.assertTrue({
+            'by_browse_sort', 'by_centre_browse', 'by_org_browse', 'by_listing_timeline', 'by_snapshot_flow',
+        }.issubset(obs_index_names))
+        rel_index_names = {kwargs.get('name') for _, kwargs in self.fake_db.releases.created_indexes}
+        self.assertIn('by_release_date', rel_index_names)
+
+        from tools.mongo_support import INDEXES
+        restore_obs_names = {entry['name'] for entry in INDEXES['observations']}
+        for _, name in RUNTIME_INDEXES['observations']:
+            self.assertIn(name, restore_obs_names)
+        self.assertEqual(INDEXES['releases'][0]['name'], 'by_release_date')
+
+        acc_router = accounts_router(self.catalogue)
+        acc_router.ensure_indexes()
+        session_fields = [keys for keys, _ in self.account_db.sessions.created_indexes]
+        self.assertIn('user_id', session_fields)
+
+    def test_live_story_singleflight_deduplicates_concurrent_fetches(self):
+        live_story.retrieve.cache_clear()
+        url = 'https://kirstenszoo.com/animals/verity/'
+        call_count = 0
+        count_lock = threading.Lock()
+        barrier = threading.Barrier(6)
+
+        def fake_fetch(org, target_url, name):
+            nonlocal call_count
+            with count_lock:
+                call_count += 1
+            time.sleep(0.05)
+            return (['Verity loves sunny windowsills.'], '2026-11-23T00:00:00+00:00')
+
+        results = [None] * 6
+
+        def worker(idx):
+            barrier.wait(timeout=2.0)
+            results[idx] = live_story.retrieve('kirstens_zoo', url, 'Verity', 999999)
+
+        with patch.object(live_story, '_fetch_live_page', side_effect=fake_fetch):
+            threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=3.0)
+
+        self.assertEqual(call_count, 1)
+        for item in results:
+            self.assertEqual(item[0], ['Verity loves sunny windowsills.'])
+        live_story.retrieve.cache_clear()
+
+    def test_auth_rate_limiter_enforces_ip_and_releases_valid_login(self):
+        limiter = AuthRateLimiter(per_ip=3, total=5, window=60.0)
+        t1 = limiter.acquire('203.0.113.10')
+        limiter.acquire('203.0.113.10')
+        limiter.acquire('203.0.113.10')
+        with self.assertRaises(HTTPException) as ctx:
+            limiter.acquire('203.0.113.10')
+        self.assertEqual(ctx.exception.status_code, 429)
+        self.assertEqual(ctx.exception.headers.get('Retry-After'), '60')
+
+        # Releasing slot after successful login frees capacity for that IP
+        limiter.release(t1)
+        limiter.acquire('203.0.113.10')
+
+        # Global cap still protects across multiple IPs
+        limiter.acquire('203.0.113.11')
+        limiter.acquire('203.0.113.12')
+        with self.assertRaises(HTTPException) as global_ctx:
+            limiter.acquire('203.0.113.13')
+        self.assertEqual(global_ctx.exception.status_code, 429)
+
+    def test_http_cache_headers_etag_304_and_gzip_threshold(self):
+        from . import server
+
+        gzip_mw = next((m for m in server.app.user_middleware if m.cls.__name__ == 'GZipMiddleware'), None)
+        self.assertIsNotNone(gzip_mw)
+        self.assertEqual(gzip_mw.options.get('minimum_size') if hasattr(gzip_mw, 'options') else gzip_mw.kwargs.get('minimum_size'), 500)
+
+        large_overview = {
+            'release_date': '2026-11-23',
+            'counts': {'cat': 120, 'dog': 240},
+            'total_listed': 360,
+            'organisation_count': 47,
+            'centre_count': 14,
+            'hero_waiting': {'id': HERO_LISTING, 'name': 'Verity', 'summary': '溫馴親人的待領養貓咪 ' * 35},
+            'featured': None,
+        }
+        story_payload = {'source': 'snapshot', 'has_narrative': True, 'paragraphs': ['救援紀錄段落 ' * 30], 'can_refresh': True}
+
+        with (
+            patch.object(server.catalogue, 'release_tag', return_value=('2026-11-23', True)),
+            patch.object(server.catalogue, 'overview', return_value=large_overview) as mock_overview,
+            patch.object(server.catalogue, 'story', return_value=story_payload),
+        ):
+            client = TestClient(server.app, base_url='http://localhost')
+
+            # Versioned static asset gets 1-year immutable Cache-Control
+            static_v = client.get('/static/dom.js?v=29')
+            self.assertEqual(static_v.status_code, 200)
+            self.assertEqual(static_v.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+
+            # Unversioned static asset gets default 1-hour Cache-Control
+            static_plain = client.get('/static/dom.js')
+            self.assertEqual(static_plain.status_code, 200)
+            self.assertEqual(static_plain.headers.get('cache-control'), 'public, max-age=3600')
+
+            # Snapshot GET endpoint gets ETag, stale-while-revalidate Cache-Control, and GZip (>500B)
+            res = client.get('/api/overview', headers={'Accept-Encoding': 'gzip'})
+            self.assertEqual(res.status_code, 200)
+            etag = res.headers.get('etag')
+            self.assertTrue(etag and etag.startswith('W/"'))
+            self.assertEqual(res.headers.get('cache-control'), 'public, max-age=300, stale-while-revalidate=3600')
+            self.assertEqual(res.headers.get('content-encoding'), 'gzip')
+            self.assertEqual(mock_overview.call_count, 1)
+
+            # Conditional request with matching If-None-Match short-circuits with 304 and zero DB/handler work
+            not_modified = client.get('/api/overview', headers={'If-None-Match': etag})
+            self.assertEqual(not_modified.status_code, 304)
+            self.assertEqual(not_modified.content, b'')
+            self.assertEqual(not_modified.headers.get('etag'), etag)
+            self.assertEqual(mock_overview.call_count, 1)
+
+            repeated = client.get('/api/overview?scope=cat&scope=dog')
+            same_scope = client.get('/api/overview?scope=dog', headers={'If-None-Match': repeated.headers['etag']})
+            other_scope = client.get('/api/overview?scope=dog&scope=cat',
+                                     headers={'If-None-Match': repeated.headers['etag']})
+            self.assertEqual(same_scope.status_code, 304)
+            self.assertEqual(other_scope.status_code, 200)
+
+            # Story without refresh is cacheable; story with refresh=true is no-store without ETag
+            cached_story = client.get(f'/api/listings/{HERO_LISTING}/story')
+            self.assertEqual(cached_story.status_code, 200)
+            self.assertIn('stale-while-revalidate=3600', cached_story.headers.get('cache-control', ''))
+            self.assertTrue(cached_story.headers.get('etag'))
+
+            for enabled in ('true', 't', 'y'):
+                live_refresh = client.get(f'/api/listings/{HERO_LISTING}/story?refresh={enabled}')
+                self.assertEqual(live_refresh.status_code, 200)
+                self.assertEqual(live_refresh.headers.get('cache-control'), 'no-store')
+                self.assertIsNone(live_refresh.headers.get('etag'))
+
+            # Account and maps-config endpoints remain strictly no-store
+            acc_res = client.get('/api/account')
+            self.assertEqual(acc_res.headers.get('cache-control'), 'no-store')
+            maps_res = client.get('/api/maps-config')
+            self.assertEqual(maps_res.headers.get('cache-control'), 'no-store')
+
+
+if __name__ == '__main__':
+    unittest.main()

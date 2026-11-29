@@ -1,31 +1,92 @@
-import { mountSwipe } from './swipe.js?v=25';
-import { mountInsights } from './insights.js?v=26';
-import { openAnimal } from './profile.js?v=26';
-import { createAccount } from './account.js?v=21';
-import { openShare, startApplication } from './actions.js?v=24';
-import { mountArticles, openGuide } from './learn.js?v=25';
+import { ASSET_VERSION, el, ensureStylesheet } from './dom.js?v=29';
+import { createAccount } from './account.js?v=29';
+import { mountArticles, openGuide } from './learn.js?v=29';
 
+const SNAPSHOT_CACHE_LIMIT = 200;
+const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
 const byId = id => document.getElementById(id);
 const views = ['home', 'discover', 'insights', 'saved', 'privacy-policy'];
+const newText = (tag, text, className = '') => el(tag, className, text);
 
-async function request(method, path, { params = {}, body } = {}) {
-  const url = new URL(path, location.origin);
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== '' && value !== null && value !== undefined) url.searchParams.set(key, value);
+const snapshotCache = new Map();
+const inflightGets = new Map();
+const modulePromises = new Map();
+let gatedSession = location.hostname.endsWith('.trycloudflare.com');
+
+function loadModule(path) {
+  let pendingModule = modulePromises.get(path);
+  if (!pendingModule) {
+    pendingModule = import(`${path}?v=${ASSET_VERSION}`).catch(error => {
+      modulePromises.delete(path);
+      throw error;
+    });
+    modulePromises.set(path, pendingModule);
   }
-  const options = { method, cache: 'no-store', credentials: 'same-origin', redirect: 'manual',
-    headers: { Accept: 'application/json' } };
+  return pendingModule;
+}
+
+function isSnapshotGet(path, params = {}) {
+  if (path === '/api/overview' || path === '/api/maps-config' || path === '/api/listings' ||
+      path === '/api/dashboard' || path === '/api/research') {
+    return true;
+  }
+  if (/^\/api\/listings\/[^/]+$/.test(path)) return true;
+  if (/^\/api\/listings\/[^/]+\/story$/.test(path)) return !params?.refresh;
+  return false;
+}
+
+function buildRequestUrl(path, params = {}) {
+  const url = new URL(path, location.origin);
+  const entries = Object.entries(params)
+    .filter(([, value]) => value !== '' && value !== null && value !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  for (const [key, value] of entries) {
+    url.searchParams.set(key, value);
+  }
+  return url;
+}
+
+function readSnapshotCache(key) {
+  if (!snapshotCache.has(key)) return undefined;
+  const entry = snapshotCache.get(key);
+  snapshotCache.delete(key);
+  if (entry.expiresAt <= Date.now()) return undefined;
+  snapshotCache.set(key, entry);
+  return entry.value;
+}
+
+function writeSnapshotCache(key, value) {
+  if (snapshotCache.has(key)) snapshotCache.delete(key);
+  else if (snapshotCache.size >= SNAPSHOT_CACHE_LIMIT) {
+    const oldestKey = snapshotCache.keys().next().value;
+    if (oldestKey !== undefined) snapshotCache.delete(oldestKey);
+  }
+  snapshotCache.set(key, {value, expiresAt: Date.now() + SNAPSHOT_CACHE_MS});
+}
+
+async function fetchJson(method, url, { body, cacheable = false, silent = false } = {}) {
+  const options = {
+    method,
+    cache: cacheable ? 'default' : 'no-store',
+    credentials: 'same-origin',
+    redirect: 'manual',
+    headers: { Accept: 'application/json' },
+  };
   if (body !== undefined) {
     options.headers['Content-Type'] = 'application/json';
     options.body = JSON.stringify(body);
   }
   const response = await fetch(url, options);
-  if (response.headers.get('X-Group-Access') === 'active') byId('group-logout').hidden = false;
+  if (response.headers.get('X-Group-Access') === 'active') {
+    if (!gatedSession) snapshotCache.clear();
+    gatedSession = true;
+    byId('group-logout').hidden = false;
+  }
   const redirected = response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
   const gateDeniedWrite = method !== 'GET' && response.status === 401 &&
     (response.headers.get('content-type') || '').toLowerCase().startsWith('text/plain');
   if ((redirected || gateDeniedWrite) && location.hostname.endsWith('.trycloudflare.com')) {
-    throw testAccessRequired(path, false);
+    throw testAccessRequired(url.pathname, false, silent);
   }
   let payload;
   try {
@@ -37,7 +98,7 @@ async function request(method, path, { params = {}, body } = {}) {
   }
   if (!response.ok) {
     if (response.status === 401 && payload?.code === 'group_login_required') {
-      throw testAccessRequired(path, true);
+      throw testAccessRequired(url.pathname, true, silent);
     }
     const error = new Error(typeof payload.detail === 'string' ? payload.detail : '未能完成此項操作。');
     error.status = response.status;
@@ -46,8 +107,36 @@ async function request(method, path, { params = {}, body } = {}) {
   return payload;
 }
 
+async function request(method, path, { params = {}, body, silent = false } = {}) {
+  const url = buildRequestUrl(path, params);
+  const cacheable = method === 'GET' && isSnapshotGet(url.pathname, params);
+  if (!cacheable) {
+    return fetchJson(method, url, { body, cacheable: false, silent });
+  }
+  const key = url.pathname + url.search;
+  const cached = gatedSession ? undefined : readSnapshotCache(key);
+  if (cached !== undefined) return cached;
+
+  let pendingRequest = inflightGets.get(key);
+  if (!pendingRequest) {
+    pendingRequest = fetchJson('GET', url, { cacheable: !gatedSession, silent })
+      .then(payload => {
+        if (!gatedSession) writeSnapshotCache(key, payload);
+        return payload;
+      })
+      .finally(() => {
+        inflightGets.delete(key);
+      });
+    inflightGets.set(key, pendingRequest);
+  }
+  return pendingRequest;
+}
+
 const api = {
   get: (path, params) => request('GET', path, { params }),
+  prefetch: (path, params) => {
+    request('GET', path, { params, silent: true }).catch(() => {});
+  },
   post: (path, body) => request('POST', path, { body }),
   put: (path, body) => request('PUT', path, { body }),
   delete: path => request('DELETE', path),
@@ -55,14 +144,32 @@ const api = {
 
 const validId = id => typeof id === 'string' && /^listing_[\w-]{1,200}$/.test(id);
 const photoUrl = path => (typeof path === 'string' && /^\/media\/[\w-]+$/.test(path) ? path : null);
-const newText = (tag, text, className) => {
-  const node = document.createElement(tag);
-  if (text) node.textContent = text;
-  if (className) node.className = className;
-  return node;
-};
+
+function scheduleIdle(callback) {
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(() => callback(), { timeout: 1200 });
+  } else {
+    setTimeout(callback, 140);
+  }
+}
+
+const prefetchedAnimals = new Set();
+function prefetchAnimal(id) {
+  if (!validId(id) || prefetchedAnimals.has(id)) return;
+  prefetchedAnimals.add(id);
+  scheduleIdle(() => {
+    const encoded = encodeURIComponent(id);
+    api.prefetch(`/api/listings/${encoded}`);
+    api.prefetch(`/api/listings/${encoded}/story`);
+  });
+}
 
 let swipeView, insightsView, installEvent, screen = '';
+let discoverPromise = null;
+let latestDiscoverRoute = { centreId: '', species: '' };
+let insightsPromise = null;
+let pendingMapShortcut = false;
+let latestProfileTicket = 0;
 const scrollPositions = new Map();
 let matchesVersion = '', matchesRequest = 0;
 const mounts = new Set();
@@ -76,19 +183,23 @@ const isSaved = id => favorites().some(item => item.id === id);
 const isLiked = id => account.getUser()?.likes?.includes(id) ?? false;
 const pending = new Set();
 
-function testAccessRequired(path, useKey) {
-  const detailId = path.startsWith('/api/listings/') ? path.slice('/api/listings/'.length) : '';
+function testAccessRequired(path, useKey, silent = false) {
+  const detailId = path.startsWith('/api/listings/') ? path.slice('/api/listings/'.length).split('/', 1)[0] : '';
   const profileId = detailId || document.querySelector('.animal-sheet[open]')?.dataset.listingId;
   const returnUrl = new URL('/', location.origin);
-  if (validId(profileId)) returnUrl.searchParams.set('animal', profileId);
-  else returnUrl.searchParams.set('resume', location.hash.slice(1) || 'home');
+  if (validId(profileId)) {
+    returnUrl.searchParams.set('animal', profileId);
+    returnUrl.hash = location.hash || '#home';
+  } else {
+    returnUrl.searchParams.set('resume', location.hash.slice(1) || 'home');
+  }
   const error = new Error(useKey ? '請用小組帳戶和密鑰登入。' : '小組測試入口要求驗證電郵。');
   error.code = 'test-access';
   error.action = useKey ? '登入' : '驗證電郵';
   error.href = useKey
-    ? '/group/login?' + new URLSearchParams({ next: returnUrl.pathname + returnUrl.search })
+    ? '/group/login?' + new URLSearchParams({ next: returnUrl.pathname + returnUrl.search + returnUrl.hash })
     : returnUrl.href;
-  if (!detailId) showVerificationNotice(error);
+  if (!silent && !detailId) showVerificationNotice(error);
   return error;
 }
 
@@ -163,30 +274,162 @@ async function toggleRelation(item, collection, read, label) {
 
 const toggleSaved = item => toggleRelation(item, 'favorites', isSaved, '收藏');
 const toggleLike = item => toggleRelation(item, 'likes', isLiked, '點讚');
-const onApply = item =>
-  startApplication(item, {
+
+const onShare = async item => {
+  try {
+    const [{ openShare }] = await Promise.all([
+      loadModule('./actions.js'),
+      ensureStylesheet('/static/actions.css', 'pet-action-styles'),
+    ]);
+    return await openShare(item);
+  } catch {
+    announcements.textContent = '暫時無法開啟分享功能。';
+    return false;
+  }
+};
+
+const onApply = async item => {
+  const [{ startApplication }] = await Promise.all([
+    loadModule('./actions.js'),
+    ensureStylesheet('/static/actions.css', 'pet-action-styles'),
+  ]);
+  return startApplication(item, {
     requireUser: account.requireUser,
     requireQuestionnaire: account.requireQuestionnaire,
   });
+};
 
-const openProfile = id => {
-  if (validId(id)) {
+const openProfile = async (id, { fromDeepLink = false } = {}) => {
+  if (!validId(id)) return;
+  const ticket = ++latestProfileTicket;
+  try {
+    const [{ openAnimal }] = await Promise.all([
+      loadModule('./profile.js'),
+      ensureStylesheet('/static/profile.css', 'animal-sheet-styles'),
+    ]);
+    if (ticket !== latestProfileTicket) return;
     return openAnimal(id, {
       api,
+      fromDeepLink,
       isSaved,
       toggleSaved,
       isLiked,
       toggleLike,
-      onShare: openShare,
+      onShare,
       onApply,
       onClose: () => swipeView?.refreshSaved(),
     });
+  } catch {
+    announcements.textContent = '暫時未能載入動物檔案模組。';
   }
 };
 
+function buildModuleSkeleton(kind) {
+  const wrap = newText('div', '', 'wfh-module-skeleton');
+  wrap.setAttribute('role', 'status');
+  wrap.setAttribute('aria-label', kind === 'discover' ? '正在載入探索頁面' : '正在載入數據看板');
+  wrap.append(
+    newText('div', '', 'wfh-skel-bar wfh-skel-head'),
+    newText('div', '', kind === 'discover' ? 'wfh-skel-card wfh-skel-tall' : 'wfh-skel-card'),
+  );
+  return wrap;
+}
+
+function ensureDiscover(route) {
+  latestDiscoverRoute = route;
+  if (swipeView) {
+    swipeView.setRoute(latestDiscoverRoute);
+    return Promise.resolve(swipeView);
+  }
+  if (!discoverPromise) {
+    const root = byId('swipe-root');
+    root.replaceChildren(buildModuleSkeleton('discover'));
+    discoverPromise = Promise.all([
+      loadModule('./swipe.js'),
+      ensureStylesheet('/static/swipe.css', 'waiting-for-home-swipe-css'),
+    ])
+      .then(([{ mountSwipe }]) => {
+        root.replaceChildren();
+        swipeView = mountSwipe(root, {
+          initialRoute: latestDiscoverRoute,
+          api,
+          openProfile: id => openProfile(id),
+          prefetchAnimal,
+          isSaved,
+          toggleSaved,
+          onGuide: openGuide,
+          onShare,
+          onApply,
+        });
+        return swipeView;
+      })
+      .catch(() => {
+        discoverPromise = null;
+        const retry = newText('button', '重試');
+        retry.type = 'button';
+        retry.addEventListener('click', () => ensureDiscover(latestDiscoverRoute), { once: true });
+        const status = newText('div', '', 'home-status');
+        status.setAttribute('role', 'alert');
+        status.append(document.createTextNode('暫時未能載入探索頁面。'), retry);
+        root.replaceChildren(status);
+        return null;
+      });
+  }
+  return discoverPromise;
+}
+
+function ensureInsights(showMap = false) {
+  if (showMap) pendingMapShortcut = true;
+  if (insightsView) {
+    if (pendingMapShortcut) {
+      pendingMapShortcut = false;
+      insightsView.showMap();
+    }
+    return Promise.resolve(insightsView);
+  }
+  if (!insightsPromise) {
+    const root = byId('insights-root');
+    root.replaceChildren(buildModuleSkeleton('insights'));
+    insightsPromise = Promise.all([
+      loadModule('./insights.js'),
+      ensureStylesheet('/static/insights.css', 'waiting-for-home-insights-css'),
+    ])
+      .then(([{ mountInsights }]) => {
+        root.replaceChildren();
+        insightsView = mountInsights(root, { api, openProfile: id => openProfile(id) });
+        if (pendingMapShortcut) {
+          pendingMapShortcut = false;
+          insightsView.showMap();
+        }
+        return insightsView;
+      })
+      .catch(() => {
+        insightsPromise = null;
+        const retry = newText('button', '重試');
+        retry.type = 'button';
+        retry.addEventListener('click', () => ensureInsights(pendingMapShortcut), { once: true });
+        const status = newText('div', '', 'home-status');
+        status.setAttribute('role', 'alert');
+        status.append(document.createTextNode('暫時未能載入數據看板。'), retry);
+        root.replaceChildren(status);
+        return null;
+      });
+  }
+  return insightsPromise;
+}
+
 async function loadHome() {
   const feedback = byId('home-status');
-  feedback.textContent = '正在讀取公開領養名錄…';
+  const totalsSection = byId('home-totals');
+  const storySection = byId('home-story');
+  feedback.replaceChildren();
+  totalsSection.hidden = false;
+  totalsSection.dataset.loading = 'true';
+  totalsSection.setAttribute('aria-busy', 'true');
+  storySection.hidden = false;
+  storySection.dataset.loading = 'true';
+  storySection.setAttribute('aria-busy', 'true');
+
   try {
     const overview = await api.get('/api/overview');
     const fmt = n => (typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('zh-HK') : '—');
@@ -209,8 +452,9 @@ async function loadHome() {
     const dogsRatio = byId('dogs-ratio');
     if (catsRatio) catsRatio.style.width = `${catPct}%`;
     if (dogsRatio) dogsRatio.style.width = `${dogPct}%`;
-    byId('home-totals').hidden = false;
     byId('home-release').textContent = `快照 ${overview.release_date}`;
+    delete totalsSection.dataset.loading;
+    totalsSection.removeAttribute('aria-busy');
 
     const hero = overview.hero_waiting;
     const heroPhoto = byId('hero-photo');
@@ -229,6 +473,7 @@ async function loadHome() {
       heroCaption.hidden = false;
       heroBtn.setAttribute('aria-label', `查看 ${hero.name} 的動物檔案`);
       heroBtn.onclick = () => openProfile(hero.id);
+      prefetchAnimal(hero.id);
     } else {
       heroBtn.setAttribute('aria-label', '探索待領養動物');
       heroBtn.onclick = () => goTo('discover');
@@ -252,10 +497,22 @@ async function loadHome() {
         byId('story-timeline').textContent = `${first.date.slice(5)} ${shortStatus(first.status_label)} → ${last.date.slice(5)} ${shortStatus(last.status_label)}`;
       }
       byId('story-button').onclick = () => openProfile(story.id);
-      byId('home-story').hidden = false;
+      delete storySection.dataset.loading;
+      storySection.removeAttribute('aria-busy');
+      storySection.hidden = false;
+      prefetchAnimal(story.id);
+    } else {
+      delete storySection.dataset.loading;
+      storySection.removeAttribute('aria-busy');
+      storySection.hidden = true;
     }
-    feedback.replaceChildren();
   } catch {
+    delete totalsSection.dataset.loading;
+    totalsSection.removeAttribute('aria-busy');
+    totalsSection.hidden = true;
+    delete storySection.dataset.loading;
+    storySection.removeAttribute('aria-busy');
+    storySection.hidden = true;
     const retry = newText('button', '重試');
     retry.type = 'button';
     retry.addEventListener('click', loadHome, { once: true });
@@ -301,6 +558,7 @@ function createRecord(item, deletable) {
     newText('small', [species, item.age_label, item.organisation].filter(Boolean).join(' · ')),
   );
   open.append(thumbnail, words);
+  open.addEventListener('pointerenter', () => prefetchAnimal(item.id), { once: true });
   open.onclick = () => openProfile(item.id);
   record.append(open);
   if (deletable) {
@@ -353,33 +611,66 @@ function goTo(view) {
   else location.hash = view;
 }
 
+function parseHashAnimal(target) {
+  if (!target.startsWith('animal=')) return '';
+  try {
+    const candidate = decodeURIComponent(target.slice(7));
+    return validId(candidate) ? candidate : '';
+  } catch {
+    return '';
+  }
+}
+
 function navigate(event) {
   const pageUrl = new URL(location.href);
   let target = pageUrl.hash.slice(1);
+  let animal = '';
+  let fromDeepLink = false;
+
   if (!screen) {
-    const pendingAnimal = pageUrl.searchParams.get('animal');
+    const queryAnimal = pageUrl.searchParams.get('animal');
+    const hashAnimal = parseHashAnimal(target);
     const resume = pageUrl.searchParams.get('resume');
-    if (validId(pendingAnimal)) target = 'animal=' + pendingAnimal;
-    else if (resume && views.includes(resume.split('?', 1)[0])) target = resume;
-    if (pageUrl.searchParams.has('animal') || pageUrl.searchParams.has('resume')) {
-      pageUrl.searchParams.delete('animal');
+
+    if (resume && views.includes(resume.split('?', 1)[0])) {
+      target = resume;
       pageUrl.searchParams.delete('resume');
       pageUrl.hash = target;
       history.replaceState(history.state, '', pageUrl);
     }
-  }
-  let animal = '';
-  if (target.startsWith('animal=')) {
-    try {
-      animal = decodeURIComponent(target.slice(7));
-    } catch {
-      animal = '';
+
+    if (validId(queryAnimal)) {
+      animal = queryAnimal;
+      fromDeepLink = true;
+      if (!target || hashAnimal) {
+        target = hashAnimal ? 'discover' : 'home';
+        pageUrl.hash = target;
+        history.replaceState(history.state, '', pageUrl);
+      }
+    } else if (hashAnimal) {
+      animal = hashAnimal;
+      fromDeepLink = true;
+      target = 'discover';
+      pageUrl.searchParams.set('animal', animal);
+      pageUrl.hash = target;
+      history.replaceState(history.state, '', pageUrl);
+    } else if (pageUrl.searchParams.has('animal')) {
+      pageUrl.searchParams.delete('animal');
+      history.replaceState(history.state, '', pageUrl);
     }
-    if (!validId(animal)) animal = '';
+  } else {
+    const hashAnimal = parseHashAnimal(target);
+    if (hashAnimal) {
+      animal = hashAnimal;
+      target = screen;
+      pageUrl.hash = screen;
+      history.replaceState(history.state, '', pageUrl);
+    }
   }
+
   const [view, query = ''] = target.split('?', 2);
   const params = new URLSearchParams(query);
-  const next = animal ? 'discover' : views.includes(view) ? view : 'home';
+  const next = views.includes(view) ? view : 'home';
   const mapShortcut = next === 'insights' && params.get('tab') === 'map';
   if (next === 'privacy-policy' && event?.oldURL && screen !== next) {
     byId('privacy-back').hash = new URL(event.oldURL).hash || '#home';
@@ -388,17 +679,18 @@ function navigate(event) {
     centreId: params.get('centre_id') || '',
     species: ['cat', 'dog'].includes(params.get('species')) ? params.get('species') : '',
   };
-  if (animal) history.replaceState(history.state, '', '#discover');
+
   if (next === screen) {
-    if (animal) openProfile(animal);
-    else if (next === 'discover') swipeView?.setRoute(route);
-    else if (mapShortcut) insightsView?.showMap();
+    if (animal) openProfile(animal, { fromDeepLink });
+    else if (next === 'discover') ensureDiscover(route);
+    else if (mapShortcut) ensureInsights(true);
     return;
   }
+
   const content = byId('app-content');
   if (screen) scrollPositions.set(screen, content.scrollTop);
   screen = next;
-  for (const view of views) byId(view).hidden = screen !== view;
+  for (const viewName of views) byId(viewName).hidden = screen !== viewName;
   const activeTab = screen === 'privacy-policy' ? 'saved' : screen;
   for (const tab of document.querySelectorAll('[data-screen]')) {
     if (tab.dataset.screen === activeTab) tab.setAttribute('aria-current', 'page');
@@ -407,29 +699,18 @@ function navigate(event) {
   if (!mounts.has(screen)) {
     mounts.add(screen);
     if (screen === 'home') loadHome();
-    if (screen === 'discover') {
-      swipeView = mountSwipe(byId('swipe-root'), {
-        initialRoute: route,
-        api,
-        openProfile,
-        isSaved,
-        toggleSaved,
-        onGuide: openGuide,
-        onShare: openShare,
-        onApply,
-      });
-    }
-    if (screen === 'insights') insightsView = mountInsights(byId('insights-root'), { api, openProfile });
-  } else if (screen === 'discover' && !animal) {
-    swipeView.setRoute(route);
   }
-  if (mapShortcut) insightsView.showMap();
+  if (screen === 'discover') {
+    ensureDiscover(route);
+  } else if (screen === 'insights') {
+    ensureInsights(mapShortcut);
+  }
   content.scrollTop = mapShortcut || route.centreId ? 0 : scrollPositions.get(screen) || 0;
   if (screen === 'saved') {
     refreshSaved();
     refreshMatches();
   }
-  if (animal) openProfile(animal);
+  if (animal) openProfile(animal, { fromDeepLink });
 }
 
 window.addEventListener('beforeinstallprompt', event => {
@@ -458,7 +739,7 @@ byId('saved-guide-btn')?.addEventListener('click', openGuide);
 
 function updatePhoneClock() {
   const node = byId('iphone-time');
-  if (!node) return;
+  if (!node || matchMedia('(display-mode: standalone)').matches) return;
   try {
     const now = new Date();
     const h = now.getHours();
@@ -480,4 +761,8 @@ navigate();
 
 account.load().catch(() => {});
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  const registerSw = () => navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if (document.readyState === 'complete') registerSw();
+  else window.addEventListener('load', registerSw, { once: true });
+}

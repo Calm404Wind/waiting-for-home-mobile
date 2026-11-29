@@ -3,8 +3,11 @@ import hmac
 import os
 import re
 import secrets
+from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+from threading import Lock
+from time import monotonic
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -21,6 +24,10 @@ SCORE = {'ready': 2, 'planned': 1, 'unsure': 0}
 PREFERENCES = {'preferredSpecies': {'either', 'cat', 'dog'}, 'preferredSize': {'either', 'small', 'medium', 'large'}}
 LISTING_ID = re.compile(r'listing_[a-zA-Z0-9_-]{1,200}\Z')
 
+AUTH_WINDOW_SECONDS = 60.0
+AUTH_IP_LIMIT = 12
+AUTH_GLOBAL_LIMIT = 60
+
 
 class Credentials(BaseModel):
     identifier: str = Field(max_length=180)
@@ -33,6 +40,47 @@ class DemoProvider(BaseModel):
 
 class Questionnaire(BaseModel):
     answers: dict[str, str]
+
+
+class AuthRateLimiter:
+    def __init__(self, per_ip=AUTH_IP_LIMIT, total=AUTH_GLOBAL_LIMIT, window=AUTH_WINDOW_SECONDS):
+        self.per_ip = per_ip
+        self.total = total
+        self.window = window
+        self.lock = Lock()
+        self.global_hits = deque()
+        self.ip_hits = defaultdict(deque)
+
+    def _prune(self, queue, cutoff):
+        while queue and queue[0] <= cutoff:
+            queue.popleft()
+
+    def acquire(self, client_ip):
+        now = monotonic()
+        cutoff = now - self.window
+        key = client_ip or 'unknown'
+        with self.lock:
+            self._prune(self.global_hits, cutoff)
+            bucket = self.ip_hits[key]
+            self._prune(bucket, cutoff)
+            if len(self.global_hits) >= self.total or len(bucket) >= self.per_ip:
+                raise HTTPException(429, '嘗試次數較多，請稍後再試。', headers={'Retry-After': '60'})
+            self.global_hits.append(now)
+            bucket.append(now)
+            if len(self.ip_hits) > 512:
+                stale_keys = [ip for ip, q in self.ip_hits.items() if not q or q[-1] <= cutoff]
+                for ip in stale_keys:
+                    del self.ip_hits[ip]
+        return key, now
+
+    def release(self, token):
+        key, stamp = token
+        with self.lock:
+            if stamp in self.global_hits:
+                self.global_hits.remove(stamp)
+            bucket = self.ip_hits.get(key)
+            if bucket and stamp in bucket:
+                bucket.remove(stamp)
 
 
 def utc_now():
@@ -73,11 +121,19 @@ def known_size(observation):
 def router(catalogue):
     account_db = catalogue.client[os.environ.get('ADOPTION_ACCOUNT_DB', 'waiting_for_home_mobile_accounts')]
     api = APIRouter(prefix='/api')
+    limiter = AuthRateLimiter()
 
     @lru_cache(maxsize=1)
     def setup():
         account_db.users.create_index('identifier', unique=True, sparse=True)
         account_db.sessions.create_index('expires_at', expireAfterSeconds=0)
+        account_db.sessions.create_index('user_id')
+
+    api.ensure_indexes = setup
+    api.rate_limiter = limiter
+
+    def client_ip(request: Request):
+        return request.client.host if request.client else 'unknown'
 
     def current(request):
         sid = session_id(request)
@@ -130,6 +186,7 @@ def router(catalogue):
 
     @api.post('/auth/register')
     def register(body: Credentials, request: Request, response: Response):
+        limiter.acquire(client_ip(request))
         setup()
         identifier = parse_identifier(body.identifier)
         if len(body.password) < 8:
@@ -146,16 +203,19 @@ def router(catalogue):
 
     @api.post('/auth/login')
     def login(body: Credentials, request: Request, response: Response):
+        slot = limiter.acquire(client_ip(request))
         setup()
         identifier = parse_identifier(body.identifier)
         user = account_db.users.find_one({'identifier': identifier, 'provider': 'local'})
         actual = hash_password(body.password, user['salt'] if user else '00' * 16)
         if not hmac.compare_digest(actual, user['password_hash'] if user else '00' * 64) or not user:
             raise HTTPException(401, '帳號或密碼不正確。')
+        limiter.release(slot)
         return sign_in(request, response, user)
 
     @api.post('/auth/demo-provider')
     def provider_login(body: DemoProvider, request: Request, response: Response):
+        limiter.acquire(client_ip(request))
         setup()
         display = {'google': 'Google 示範帳號', 'apple': 'Apple 示範帳號'}.get(body.provider)
         if display is None:
@@ -195,17 +255,21 @@ def router(catalogue):
         size = answers.get('preferredSize', 'either')
         release = catalogue.release()
         predicate = catalogue.query_filter(release, species=species if species != 'either' else '')
-        docs = list(catalogue.db.observations.find(predicate, {**OBS, 'source_values_raw.size_raw': 1})
-                    .sort([('snapshot_date', -1), ('name', 1), ('_id', 1)]))
-        missing = 0
-        if size != 'either':
+        sort_order = [('snapshot_date', -1), ('name', 1), ('_id', 1)]
+        if size == 'either':
+            total = catalogue.db.observations.count_documents(predicate)
+            sample = list(catalogue.db.observations.find(predicate, OBS).sort(sort_order).limit(8)) if total else []
+            missing = 0
+        else:
+            docs = list(catalogue.db.observations.find(predicate, {**OBS, 'source_values_raw.size_raw': 1}).sort(sort_order))
             missing = sum(not known_size(row) for row in docs)
             docs = [row for row in docs if known_size(row) == size]
-        sample = docs[:8]
-        references = catalogue.references(sample)
+            total = len(docs)
+            sample = docs[:8]
+        references = catalogue.references(sample) if sample else ({}, {}, {})
         media = catalogue.photo_map([row['_id'] for row in sample])
         return {'items': [catalogue.card(row, references, media[row['_id']]) for row in sample], 'hasQuestionnaire': True,
-                'missing_size': missing, 'total': len(docs), 'release_date': release['catalogue_as_of']}
+                'missing_size': missing, 'total': total, 'release_date': release['catalogue_as_of']}
 
     @api.put('/account/{collection}/{listing_id}')
     @api.delete('/account/{collection}/{listing_id}')
