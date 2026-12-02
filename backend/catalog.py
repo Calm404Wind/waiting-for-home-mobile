@@ -344,6 +344,13 @@ class Catalogue:
         return dict(items=cards, total=total, page=page, page_size=page_size,
                     organisations=organisations, release_date=release['catalogue_as_of'])
 
+    def swipe_start(self):
+        def build(_release):
+            page = self.items('', '', 'listed', '', 1, 2, include_previews=True)
+            return {key: page[key] for key in ('items', 'total', 'release_date')}
+
+        return self.snapshot_memo(('swipe_start',), build)
+
     def organisation_options(self, release):
         def build(rel):
             org_ids = self.db.observations.distinct('organisation_id', self.query_filter(rel, status='all'))

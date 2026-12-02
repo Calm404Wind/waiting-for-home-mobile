@@ -1,12 +1,8 @@
-import { el, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE } from './dom.js?v=31';
-import { ICONS } from './icons.js?v=31';
+import { el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=32';
+import { ICONS } from './icons.js?v=32';
 
 const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗'], ['other', '其他']];
 const number = new Intl.NumberFormat('zh-HK');
-const embeddedCover = item => {
-  const value = item?.preview_data_url;
-  return typeof value === 'string' && value.length <= 2100 && /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : null;
-};
 
 function button(label, className, onClick) {
   return makeButton(className, label, onClick);
@@ -37,6 +33,9 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   const filters = el('div', 'swipe-filters');
   const progress = el('span', 'swipe-progress');
   const areaWrap = el('div', 'swipe-area-wrap');
+  const pageIssue = el('p', 'swipe-page-issue');
+  pageIssue.hidden = true;
+  pageIssue.append('暫時未能載入其餘檔案。', button('重試', 'swipe-chip', () => load()));
   const area = el('div');
   const undoToast = el('div', 'swipe-undo-toast');
   undoToast.setAttribute('role', 'status');
@@ -73,10 +72,9 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   });
   searchToggle.setAttribute('aria-expanded', 'false');
 
-  const VIEW_MODE_KEY = 'waitingForHomeDiscoverView';
   let viewMode = 'deck';
   try {
-    if (sessionStorage.getItem(VIEW_MODE_KEY) === 'grid') viewMode = 'grid';
+    if (sessionStorage.getItem(SWIPE_VIEW_MODE_KEY) === 'grid') viewMode = 'grid';
   } catch {}
 
   const modeSwitch = el('div', 'swipe-mode-switch');
@@ -104,7 +102,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   heading.append(titleBlock, headingActions);
 
   filterBar.append(filters, progress);
-  scope.append(heading, centreBar, searchLabel, filterBar, areaWrap, gestureTip, announced);
+  scope.append(heading, centreBar, searchLabel, filterBar, pageIssue, areaWrap, gestureTip, announced);
   root.replaceChildren(scope);
 
   let species = '', query = '', currentPage = 0, total = 0, nextIndex = 0;
@@ -113,6 +111,8 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   let gridContainer = null, gridFooter = null, gridRenderedCount = 0, gridRequestId = -1, moreObserver = null;
   const covers = new Map();
   let backgroundPage = 0;
+  let seedRelease = null;
+  let initialCoverPage = initialPage;
 
   function deckIsVisible() {
     return !disposed && viewMode === 'deck' && !document.hidden && !root.closest('[hidden]') && !document.querySelector('dialog[open]');
@@ -128,7 +128,10 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   function getCover(url, priority) {
     const saved = covers.get(url);
     if (saved) return saved;
-    const image = new Image();
+    const offered = initialCoverPage?.coverImage;
+    const reuse = offered instanceof HTMLImageElement && offered.src === new URL(url, location.origin).href;
+    const image = reuse ? offered : new Image();
+    if (reuse) initialCoverPage = null;
     image.className = 'swipe-portrait';
     image.draggable = false;
     image.decoding = 'async';
@@ -146,7 +149,11 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       else settle('ready');
     };
     image.onerror = () => settle('error');
-    image.src = url;
+    if (!reuse) image.src = url;
+    else if (image.complete) {
+      if (image.naturalWidth) image.onload();
+      else image.onerror();
+    }
     return entry;
   }
 
@@ -158,10 +165,13 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     const slow = /^(slow-2g|2g|3g)$/.test(connection?.effectiveType || '');
     const ahead = connection?.saveData ? 0 : (slow ? 2 : 4);
     const upcoming = items.slice(nextIndex + 1, nextIndex + 1 + ahead).map(row => previewPhotoUrl(row.photo_url, 'swipe')).filter(Boolean);
+    const status = covers.get(current)?.state;
+    const foregroundPending = current && (!status || status === 'loading');
+    const allowed = foregroundPending ? upcoming.slice(0, slow ? 0 : 1) : upcoming;
     const previous = items.slice(Math.max(0, nextIndex - 2), nextIndex).map(row => previewPhotoUrl(row.photo_url, 'swipe'));
     for (const [url, entry] of covers) {
       if (url === current || (entry.state === 'ready' && previous.includes(url))) continue;
-      if (!upcoming.includes(url) || (!visible && entry.state === 'loading')) forgetCover(url, entry);
+      if (!upcoming.includes(url) || (entry.state === 'loading' && (!visible || !allowed.includes(url)))) forgetCover(url, entry);
     }
     if (!visible || !item) return;
     const card = area.querySelector('.swipe-card');
@@ -188,12 +198,10 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
           photoBox.append(retry);
         }
       }
-      // Finish the foreground photo before spending bandwidth on more upgrades.
-      if (entry.state === 'loading') return;
     }
     const limit = slow ? 1 : 2;
     let loading = [...covers.values()].filter(entry => entry.state === 'loading').length;
-    for (const url of upcoming) {
+    for (const url of allowed) {
       if (loading >= limit) break;
       if (!covers.has(url)) {
         getCover(url, 'low');
@@ -215,11 +223,11 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     if (viewMode === nextMode) return;
     viewMode = nextMode;
     try {
-      sessionStorage.setItem(VIEW_MODE_KEY, viewMode);
+      sessionStorage.setItem(SWIPE_VIEW_MODE_KEY, viewMode);
     } catch {}
     syncModeButtons();
     if (viewMode === 'grid') hideUndoToast();
-    else if (nextIndex >= items.length && items.length > 0) nextIndex = items.length - 1;
+    else if (!seedRelease && nextIndex >= items.length && items.length > 0) nextIndex = items.length - 1;
     announced.textContent = viewMode === 'grid' ? '已切換至網格列表模式' : '已切換至滑卡模式';
     render();
   }
@@ -306,6 +314,8 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
 
   function start(transition = false) {
     requestId += 1;
+    if (requestId > 1) initialCoverPage = null;
+    seedRelease = null;
     backgroundPage = 0;
     for (const [url, entry] of covers) forgetCover(url, entry);
     const active = requestId;
@@ -350,6 +360,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     busy = true;
     error = null;
     const previousLength = items.length;
+    let mayShowSeed = true, keepCard = false;
     if (!background) render();
     try {
       const requestedPage = currentPage + 1;
@@ -357,6 +368,21 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       initialPage = null;
       const reuseFirstPage = firstPage && requestedPage === 1 && !ageFilter.value && !query
         && firstPage.centreId === routeCentre && firstPage.species === species;
+      if (reuseFirstPage && firstPage.seed && !species && !routeCentre && viewMode === 'deck') {
+        function showSeed(seed) {
+          if (!mayShowSeed || disposed || requestId !== active || currentPage || items.length ||
+              typeof seed?.release_date !== 'string' || !seed.release_date || !Array.isArray(seed.items) ||
+              seed.items.length < 1 || seed.items.length > 2 || !Number.isInteger(seed.total) || seed.total < seed.items.length ||
+              !seed.items.every(row => typeof row?.id === 'string' && row.id.length > 0) ||
+              new Set(seed.items.map(row => row.id)).size !== seed.items.length) return;
+          seedRelease = seed.release_date;
+          items = [...seed.items];
+          total = seed.total;
+          render();
+        }
+        if (typeof firstPage.seed.then === 'function') Promise.resolve(firstPage.seed).then(showSeed, () => {});
+        else showSeed(firstPage.seed);
+      }
       const data = await (reuseFirstPage ? firstPage.promise : api.get('/api/listings', {
         species,
         centre_id: routeCentre,
@@ -369,17 +395,36 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       }));
       if (disposed || active !== requestId) return;
       currentPage = requestedPage;
+      if (requestedPage === 1 && seedRelease) {
+        const same = seedRelease === data.release_date && total === data.total &&
+          items.every((row, index) => row.id === data.items[index]?.id);
+        if (same) {
+          keepCard = viewMode === 'deck' && area.querySelector('.swipe-card')?.dataset.listingId === data.items[nextIndex]?.id && !!data.items[nextIndex];
+        } else {
+          clearTimeout(timer);
+          animating = false;
+          saving = null;
+          nextIndex = 0;
+          skippedStack = [];
+          hideUndoToast();
+          gridContainer = null;
+        }
+        seedRelease = null;
+        items = [...data.items];
+      } else {
+        items.push(...data.items);
+      }
       total = data.total;
-      items.push(...data.items);
       if (routeCentre && data.items[0]?.centre_name) centreLabel.textContent = data.items[0].centre_name;
       if (!data.items.length && nextIndex > 0) total = nextIndex;
     } catch (failure) {
       if (disposed || active !== requestId) return;
       if (!background || nextIndex >= previousLength) error = failure instanceof Error ? failure.message : '請再試一次。';
     } finally {
+      mayShowSeed = false;
       if (!disposed && active === requestId) {
         busy = false;
-        if (background && viewMode === 'deck' && nextIndex < previousLength) updateCovers();
+        if (keepCard || (background && viewMode === 'deck' && nextIndex < previousLength)) updateCovers();
         else render();
       }
     }
@@ -432,7 +477,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     } finally {
       if (saving === active) saving = null;
     }
-    if (disposed || active.request !== requestId || active.index !== nextIndex) return;
+    if (disposed || active.request !== requestId || active.index !== nextIndex || item.id !== items[nextIndex]?.id) return;
     if (result === true) depart('right', item, card);
     else {
       if (result === false) announced.textContent = `已取消收藏 ${item.name}`;
@@ -736,7 +781,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       );
       moreBtn.disabled = busy;
       gridFooter.append(moreBtn);
-      if (!busy && typeof window.IntersectionObserver === 'function') {
+      if (!busy && !error && typeof window.IntersectionObserver === 'function') {
         moreObserver = new IntersectionObserver(entries => {
           if (entries.some(entry => entry.isIntersecting)) {
             disconnectObserver();
@@ -750,6 +795,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   }
 
   function render() {
+    pageIssue.hidden = !(seedRelease && error && !busy && viewMode === 'deck' && items[nextIndex]);
     if (viewMode !== 'deck') updateCovers();
     if (viewMode === 'grid' && renderGrid()) {
       return;
@@ -775,7 +821,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       if (refocus) deck.querySelector('.swipe-hit').focus({ preventScroll: true });
       prefetchAnimal?.(item.id);
       if (items[nextIndex + 1]?.id) prefetchAnimal?.(items[nextIndex + 1].id);
-      if (!busy && deckIsVisible() && !navigator.connection?.saveData && items.length - nextIndex <= 5 && items.length < total && backgroundPage !== currentPage + 1) {
+      if (currentPage && !busy && deckIsVisible() && !navigator.connection?.saveData && items.length - nextIndex <= 5 && items.length < total && backgroundPage !== currentPage + 1) {
         backgroundPage = currentPage + 1;
         load(true);
       }

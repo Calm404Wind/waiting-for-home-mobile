@@ -184,8 +184,13 @@ def health():
 
 
 @app.get('/api/overview')
-def overview():
-    return catalogue.overview()
+def overview(include_swipe_start: bool = False):
+    result = catalogue.overview()
+    if include_swipe_start:
+        first_cards = catalogue.swipe_start()
+        if first_cards['release_date'] == result['release_date']:
+            return {**result, 'swipe_start': first_cards}
+    return result
 
 
 @app.get('/api/maps-config')

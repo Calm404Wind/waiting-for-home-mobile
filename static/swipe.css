@@ -85,6 +85,8 @@
 .swipe-centre-name { flex:1 1 10rem; font-weight:750; }
 .swipe-centre select { font:inherit; border:1px solid var(--deck-border); border-radius:8px; padding:7px; background:var(--app-surface-solid); color:inherit; }
 .swipe-centre a { color:var(--app-accent); padding:10px 0; }
+.swipe-page-issue { margin:.4rem 0; font-size:.9rem; }
+.swipe-page-issue button { margin-inline-start:.5rem; }
 
 .swipe-filterbar {
   display: flex;

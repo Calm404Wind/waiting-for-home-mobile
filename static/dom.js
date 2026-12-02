@@ -1,6 +1,12 @@
-export const ASSET_VERSION = '31';
+export const ASSET_VERSION = '32';
 
 export const SWIPE_PAGE_SIZE = 14;
+export const SWIPE_VIEW_MODE_KEY = 'waitingForHomeDiscoverView';
+
+export function embeddedCover(item) {
+  const value = item?.preview_data_url;
+  return typeof value === 'string' && value.length <= 2100 && /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : null;
+}
 
 const stylesheetPromises = new Map();
 

@@ -1,6 +1,6 @@
-import { ASSET_VERSION, SWIPE_PAGE_SIZE, el, ensureStylesheet, previewPhotoUrl } from './dom.js?v=31';
-import { createAccount } from './account.js?v=31';
-import { mountArticles, openGuide } from './learn.js?v=31';
+import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=32';
+import { createAccount } from './account.js?v=32';
+import { mountArticles, openGuide } from './learn.js?v=32';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
@@ -173,6 +173,7 @@ function prefetchAnimal(id) {
 
 let swipeView, insightsView, installEvent, screen = '';
 let discoverPromise = null;
+let homeSwipeStart = null, homeSwipeStartAt = 0;
 let latestDiscoverRoute = { centreId: '', species: '' };
 let insightsPromise = null;
 let pendingMapShortcut = false;
@@ -351,6 +352,7 @@ function ensureDiscover(route) {
     swipeView.setRoute(latestDiscoverRoute);
     return Promise.resolve(swipeView);
   }
+  if (route.species || route.centreId) byId('swipe-root').querySelector('.wfh-deck-opening-photo')?.remove();
   if (!discoverPromise) {
     const root = byId('swipe-root');
     root.replaceChildren(buildModuleSkeleton('discover'));
@@ -361,6 +363,30 @@ function ensureDiscover(route) {
         include_previews: true,
       }),
     };
+    if (!route.species && !route.centreId && homeSwipeStart && Date.now() - homeSwipeStartAt < SNAPSHOT_CACHE_MS) {
+      initialPage.seed = homeSwipeStart.then(seed => {
+        if (swipeView || screen !== 'discover' || latestDiscoverRoute.species || latestDiscoverRoute.centreId || document.hidden) return seed;
+        try { if (sessionStorage.getItem(SWIPE_VIEW_MODE_KEY) === 'grid') return seed; } catch {}
+        const first = seed?.items?.[0];
+        const preview = embeddedCover(first);
+        if (preview) {
+          const photo = newText('img', '', 'wfh-deck-opening-photo');
+          photo.alt = `${first.name} 的待領養相片預覽`;
+          photo.src = preview;
+          root.querySelector('.wfh-skel-card')?.append(photo);
+        }
+        const url = previewPhotoUrl(first?.photo_url, 'swipe');
+        if (url) {
+          const image = new Image();
+          image.fetchPriority = 'high';
+          image.referrerPolicy = 'no-referrer';
+          image.decoding = 'async';
+          initialPage.coverImage = image;
+          image.src = url;
+        }
+        return seed;
+      });
+    }
     discoverPromise = Promise.all([
       loadModule('./swipe.js'),
       ensureStylesheet('/static/swipe.css', 'waiting-for-home-swipe-css'),
@@ -450,7 +476,10 @@ async function loadHome() {
   storySection.setAttribute('aria-busy', 'true');
 
   try {
-    const overview = await api.get('/api/overview');
+    const overviewRequest = api.get('/api/overview', { include_swipe_start: true });
+    homeSwipeStartAt = Date.now();
+    homeSwipeStart = overviewRequest.then(overview => overview.swipe_start).catch(() => null);
+    const overview = await overviewRequest;
     const fmt = n => (typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('zh-HK') : '—');
     const total = overview.total_listed ?? (overview.counts.cat + overview.counts.dog);
 

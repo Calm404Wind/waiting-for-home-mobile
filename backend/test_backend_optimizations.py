@@ -327,6 +327,23 @@ class BackendOptimizationsTest(unittest.TestCase):
         self.assertGreater(self.fake_db.observations.count_calls, before_counts)
         self.assertEqual(self.fake_db.observations.last_cursor.limit_calls, [8])
 
+    def test_home_swipe_start_matches_first_page_and_is_memoized(self):
+        from . import server
+        with patch.object(server, 'catalogue', self.catalogue):
+            client = TestClient(server.app, base_url='http://localhost')
+            original = client.get('/api/overview').json()
+            self.assertNotIn('swipe_start', original)
+            response = client.get('/api/overview?include_swipe_start=true').json()
+            calls = self.fake_db.observations.find_calls
+            self.assertEqual(client.get('/api/overview?include_swipe_start=true').json(), response)
+            self.assertEqual(self.fake_db.observations.find_calls, calls)
+            first = response.pop('swipe_start')
+            self.assertEqual(response, original)
+            self.assertEqual(client.get('/api/overview').json(), original)
+            page = client.get('/api/listings?page_size=14&include_previews=true').json()
+            self.assertEqual(first, {'items': page['items'][:2], 'total': page['total'],
+                                     'release_date': page['release_date']})
+
     def test_list_preview_is_opt_in_and_preserves_card_and_source(self):
         from . import server
         photo = self.archive_root / self.fake_db.media.docs[0]['archive_relative_path']
