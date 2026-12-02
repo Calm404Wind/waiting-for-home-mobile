@@ -199,8 +199,9 @@ def listings(species: Species = '', organisation_id: Annotated[str, Query(max_le
              status: BrowseStatus = 'listed', q: Annotated[str, Query(max_length=100)] = '',
              page: Annotated[int, Query(ge=1, le=10000)] = 1, page_size: Annotated[int, Query(ge=1, le=60)] = 12,
              centre_id: Annotated[str, Query(max_length=100)] = '',
-             age_key: Literal['', 'young', 'adult', 'senior', 'group', 'unknown'] = ''):
-    return catalogue.items(species, organisation_id, status, q, page, page_size, centre_id, age_key)
+             age_key: Literal['', 'young', 'adult', 'senior', 'group', 'unknown'] = '', include_previews: bool = False):
+    return catalogue.items(species, organisation_id, status, q, page, page_size, centre_id, age_key,
+                           include_previews=include_previews)
 
 
 @app.get('/api/listings/{listing_id}')
@@ -231,7 +232,7 @@ def map_districts():
 
 
 @app.get('/media/{media_id}')
-def media(media_id: str, view: Literal['original', 'card', 'thumb'] = 'original'):
+def media(media_id: str, view: Literal['original', 'card', 'swipe', 'thumb'] = 'original'):
     file = catalogue.media_file(media_id)
     if file is None:
         raise HTTPException(404, '找不到可檢視的照片。')

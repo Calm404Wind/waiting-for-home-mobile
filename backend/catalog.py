@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from pymongo import MongoClient
 
 from .live_story import allowed as can_refresh_story, refresh_story
+from .previews import inline_photo_url
 from .stories import clean, snapshot_story
 from .waiting import waiting_fields
 
@@ -27,6 +28,7 @@ SPECIES = ['cat', 'dog']
 HERO_LISTING = 'listing_kirstens_zoo_c604ca5964538d'
 DISTRICT_SOURCE = 'https://data.gov.hk/tc-data/dataset/hk-had-json1-hong-kong-administrative-boundaries'
 PHOTO_EXTENSIONS = {'.avif', '.gif', '.jpeg', '.jpg', '.png', '.webp'}
+MAX_INLINE_CARDS = 14
 PHOTO_PACKS = {'hk_shelter_catalog_2026-10-20', 'hk_shelter_catalog_2026-11-23'}
 OBS = {'_id': 1, 'listing_id': 1, 'organisation_id': 1, 'snapshot_date': 1, 'name': 1, 'species': 1,
        'adoption_status': 1, 'status_raw': 1, 'age_range_years': 1, 'birth_date_evidence': 1,
@@ -252,15 +254,21 @@ class Catalogue:
                 grouped[photo['observation_id']].append(photo)
         return grouped
 
-    def photos(self, media, max_photos=None):
+    def photos(self, media, max_photos=None, *, include_preview=False):
         result, locations = [], set()
         for photo in sorted(media, key=lambda row: (row.get('role') != 'primary', row.get('photo_order', 0))):
             key = photo.get('sha256') or photo.get('archive_relative_path') or photo.get('source_photo_url')
-            if key in locations or not self.media_path(photo):
+            if key in locations:
+                continue
+            path = self.media_path(photo)
+            if path is None:
                 continue
             locations.add(key)
-            result.append(dict(url='/media/' + photo['_id'], source_url=http_url(photo.get('source_photo_url')),
-                               publisher_url=http_url(photo.get('publisher_page_url')), sha256=photo.get('sha256')))
+            entry = dict(url='/media/' + photo['_id'], source_url=http_url(photo.get('source_photo_url')),
+                         publisher_url=http_url(photo.get('publisher_page_url')), sha256=photo.get('sha256'))
+            if include_preview and (preview := inline_photo_url(path)):
+                entry['preview_data_url'] = preview
+            result.append(entry)
             if max_photos and len(result) >= max_photos:
                 break
         return result
@@ -274,20 +282,23 @@ class Catalogue:
         centres = {row['_id']: row['name'] for row in self.db.centres.find({'_id': {'$in': centre_ids}}, {'name': 1})}
         return listings, orgs, centres
 
-    def card(self, obs, refs, media=None):
+    def card(self, obs, refs, media=None, *, include_preview=False):
         listings, orgs, centres = refs
         age_key, age_label = age_value(obs, listings[obs['listing_id']])
-        primary = self.photos(media, 1) if media else []
+        primary = self.photos(media, 1, include_preview=include_preview) if media else []
         state = obs['adoption_status']
         centre_id = obs.get('centre_id')
         coord = (self.geography('centre_coordinates.json') or {}).get(centre_id, {})
-        return dict(id=obs['listing_id'], name=obs.get('name') or '名稱未公佈', species=obs['species'], age_label=age_label,
+        card = dict(id=obs['listing_id'], name=obs.get('name') or '名稱未公佈', species=obs['species'], age_label=age_label,
                     age_key=age_key, organisation=orgs[obs['organisation_id']]['name'], organisation_id=obs['organisation_id'],
                     status=state, status_label=STATUS_LABELS[state], photo_url=primary[0]['url'] if primary else None,
                     centre_id=centre_id, centre_name=centres.get(centre_id), district=coord.get('district_name'),
                     sex_key=obs.get('sex') if obs.get('sex') in {'male', 'female'} else None,
                     breed=obs.get('breed_raw'), description=clean((obs.get('source_values_raw') or {}).get('description_excerpt')) or None,
                     source_url=http_url(obs.get('source_url')), snapshot_date=obs['snapshot_date'])
+        if primary and 'preview_data_url' in primary[0]:
+            card['preview_data_url'] = primary[0]['preview_data_url']
+        return card
 
     def _age_band_ids(self, release):
         def build(rel):
@@ -304,7 +315,7 @@ class Catalogue:
 
         return self.snapshot_memo(('age_bands',), build, depends_on_photos=False)
 
-    def items(self, species, organisation_id, status, q, page, page_size, centre_id='', age_key=''):
+    def items(self, species, organisation_id, status, q, page, page_size, centre_id='', age_key='', *, include_previews=False):
         release = self.release()
         predicate = self.query_filter(release, species, organisation_id, status, q, centre_id)
         offset = (page - 1) * page_size
@@ -328,7 +339,9 @@ class Catalogue:
             refs = self.references(docs) if docs else ({}, {}, {})
         organisations = self.organisation_options(release)
         photos = self.photo_map([row['_id'] for row in docs])
-        return dict(items=[self.card(obs, refs, photos[obs['_id']]) for obs in docs], total=total, page=page, page_size=page_size,
+        cards = [self.card(obs, refs, photos[obs['_id']], include_preview=include_previews and index < MAX_INLINE_CARDS)
+                 for index, obs in enumerate(docs)]
+        return dict(items=cards, total=total, page=page, page_size=page_size,
                     organisations=organisations, release_date=release['catalogue_as_of'])
 
     def organisation_options(self, release):

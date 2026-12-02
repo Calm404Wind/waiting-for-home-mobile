@@ -1,4 +1,4 @@
-export const ASSET_VERSION = '30';
+export const ASSET_VERSION = '31';
 
 export const SWIPE_PAGE_SIZE = 14;
 

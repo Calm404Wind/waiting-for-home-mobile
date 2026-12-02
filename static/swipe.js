@@ -1,8 +1,12 @@
-import { el, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE } from './dom.js?v=30';
-import { ICONS } from './icons.js?v=30';
+import { el, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE } from './dom.js?v=31';
+import { ICONS } from './icons.js?v=31';
 
 const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗'], ['other', '其他']];
 const number = new Intl.NumberFormat('zh-HK');
+const embeddedCover = item => {
+  const value = item?.preview_data_url;
+  return typeof value === 'string' && value.length <= 2100 && /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : null;
+};
 
 function button(label, className, onClick) {
   return makeButton(className, label, onClick);
@@ -107,6 +111,97 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   let items = [], skippedStack = [], busy = false, disposed = false, requestId = 0, error = null;
   let animating = false, saving = null, searchTimer, timer, undoTimer;
   let gridContainer = null, gridFooter = null, gridRenderedCount = 0, gridRequestId = -1, moreObserver = null;
+  const covers = new Map();
+  let backgroundPage = 0;
+
+  function deckIsVisible() {
+    return !disposed && viewMode === 'deck' && !document.hidden && !root.closest('[hidden]') && !document.querySelector('dialog[open]');
+  }
+
+  function forgetCover(url, entry) {
+    covers.delete(url);
+    entry.image.onload = entry.image.onerror = null;
+    if (entry.state === 'loading') entry.image.removeAttribute('src');
+    entry.image.remove();
+  }
+
+  function getCover(url, priority) {
+    const saved = covers.get(url);
+    if (saved) return saved;
+    const image = new Image();
+    image.className = 'swipe-portrait';
+    image.draggable = false;
+    image.decoding = 'async';
+    image.referrerPolicy = 'no-referrer';
+    image.fetchPriority = priority;
+    const entry = {image, state:'loading'};
+    covers.set(url, entry);
+    function settle(state) {
+      if (covers.get(url) !== entry) return;
+      entry.state = state;
+      updateCovers();
+    }
+    image.onload = () => {
+      if (typeof image.decode === 'function') image.decode().then(() => settle('ready'), () => settle(image.naturalWidth ? 'ready' : 'error'));
+      else settle('ready');
+    };
+    image.onerror = () => settle('error');
+    image.src = url;
+    return entry;
+  }
+
+  function updateCovers() {
+    const item = items[nextIndex];
+    const current = previewPhotoUrl(item?.photo_url, 'swipe');
+    const visible = deckIsVisible();
+    const connection = navigator.connection;
+    const slow = /^(slow-2g|2g|3g)$/.test(connection?.effectiveType || '');
+    const ahead = connection?.saveData ? 0 : (slow ? 2 : 4);
+    const upcoming = items.slice(nextIndex + 1, nextIndex + 1 + ahead).map(row => previewPhotoUrl(row.photo_url, 'swipe')).filter(Boolean);
+    const previous = items.slice(Math.max(0, nextIndex - 2), nextIndex).map(row => previewPhotoUrl(row.photo_url, 'swipe'));
+    for (const [url, entry] of covers) {
+      if (url === current || (entry.state === 'ready' && previous.includes(url))) continue;
+      if (!upcoming.includes(url) || (!visible && entry.state === 'loading')) forgetCover(url, entry);
+    }
+    if (!visible || !item) return;
+    const card = area.querySelector('.swipe-card');
+    if (card?.dataset.listingId !== item.id) return;
+    if (current) {
+      const entry = getCover(current, 'high');
+      const photoBox = card.querySelector('.pet-photo');
+      const cover = photoBox.querySelector('.swipe-cover');
+      entry.image.fetchPriority = 'high';
+      if (entry.image.parentNode !== photoBox) {
+        entry.image.alt = `${item.name} 的待領養相片`;
+        photoBox.insertBefore(entry.image, cover);
+      }
+      cover.classList.toggle('swipe-image-ready', entry.state === 'ready');
+      if (entry.state === 'error') {
+        cover.querySelector('.swipe-cover-label').textContent = '相片暫時未能載入';
+        if (!photoBox.querySelector('.swipe-photo-retry')) {
+          const retry = button('重試相片', 'swipe-photo-retry', () => {
+            forgetCover(current, entry);
+            retry.remove();
+            cover.querySelector('.swipe-cover-label').textContent = '相片載入中…';
+            updateCovers();
+          });
+          photoBox.append(retry);
+        }
+      }
+      // Finish the foreground photo before spending bandwidth on more upgrades.
+      if (entry.state === 'loading') return;
+    }
+    const limit = slow ? 1 : 2;
+    let loading = [...covers.values()].filter(entry => entry.state === 'loading').length;
+    for (const url of upcoming) {
+      if (loading >= limit) break;
+      if (!covers.has(url)) {
+        getCover(url, 'low');
+        loading++;
+      }
+    }
+  }
+  document.addEventListener('visibilitychange', updateCovers);
 
   function disconnectObserver() {
     if (moreObserver) {
@@ -211,6 +306,8 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
 
   function start(transition = false) {
     requestId += 1;
+    backgroundPage = 0;
+    for (const [url, entry] of covers) forgetCover(url, entry);
     const active = requestId;
     const current = area.querySelector('.swipe-card');
     clearTimeout(timer);
@@ -247,12 +344,13 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     else load();
   }
 
-  async function load() {
+  async function load(background = false) {
     if (busy || disposed) return;
     const active = requestId;
     busy = true;
     error = null;
-    render();
+    const previousLength = items.length;
+    if (!background) render();
     try {
       const requestedPage = currentPage + 1;
       const firstPage = initialPage;
@@ -267,6 +365,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
         status: 'listed',
         page: requestedPage,
         page_size: SWIPE_PAGE_SIZE,
+        include_previews: true,
       }));
       if (disposed || active !== requestId) return;
       currentPage = requestedPage;
@@ -276,11 +375,12 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       if (!data.items.length && nextIndex > 0) total = nextIndex;
     } catch (failure) {
       if (disposed || active !== requestId) return;
-      error = failure instanceof Error ? failure.message : '請再試一次。';
+      if (!background || nextIndex >= previousLength) error = failure instanceof Error ? failure.message : '請再試一次。';
     } finally {
       if (!disposed && active === requestId) {
         busy = false;
-        render();
+        if (background && viewMode === 'deck' && nextIndex < previousLength) updateCovers();
+        else render();
       }
     }
   }
@@ -301,7 +401,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       if (disposed || active !== requestId) return;
       animating = false;
       nextIndex += 1;
-      if (nextIndex === items.length && nextIndex < total) load();
+      if (nextIndex === items.length && nextIndex < total && !busy) load();
       else render();
       if (direction === 'left') showUndoToast(item);
     }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220);
@@ -354,6 +454,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   function cardFor(item) {
     const deck = el('div', 'swipe-stage');
     const card = el('article', 'swipe-card');
+    card.dataset.listingId = item.id;
 
     let ignoredClick = false;
     const hit = button('', 'swipe-hit', event => {
@@ -379,18 +480,17 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     const cover = el('div', 'swipe-cover');
     const pawHolder = el('span');
     pawHolder.innerHTML = ICONS.paw;
-    cover.append(pawHolder, el('span', '', '暫無機構相片'));
-
-    const photo = previewPhotoUrl(item.photo_url);
-    if (photo) {
-      const image = el('img', 'swipe-portrait');
-      image.alt = `${item.name} 的待領養相片`;
+    const photo = previewPhotoUrl(item.photo_url, 'swipe');
+    cover.append(pawHolder, el('span', 'swipe-cover-label', photo ? '相片載入中…' : '暫無機構相片'));
+    const preview = embeddedCover(item);
+    if (preview) {
+      const image = el('img', 'swipe-inline-preview');
+      image.alt = `${item.name} 的待領養相片預覽`;
       image.draggable = false;
-      image.referrerPolicy = 'no-referrer';
-      image.addEventListener('load', () => cover.classList.add('swipe-image-ready'), { once: true });
-      image.addEventListener('error', () => image.remove(), { once: true });
-      image.src = photo;
-      photoBox.append(image);
+      image.onload = () => cover.classList.add('swipe-preview-ready');
+      image.onerror = () => image.remove();
+      image.src = preview;
+      cover.append(image);
     }
 
     photoBox.append(cover, el('div', 'photo-scrim'));
@@ -448,13 +548,11 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
 
     const stack = el('div', 'swipe-stack');
     stack.setAttribute('aria-hidden', 'true');
-    const following = previewPhotoUrl(items[nextIndex + 1]?.photo_url);
+    const following = embeddedCover(items[nextIndex + 1]);
     if (following) {
       const image = document.createElement('img');
       image.alt = '';
       image.decoding = 'async';
-      image.fetchPriority = 'low';
-      image.referrerPolicy = 'no-referrer';
       image.addEventListener('error', () => image.remove(), { once: true });
       image.src = following;
       stack.append(image);
@@ -464,7 +562,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     let gesture = null;
     card.addEventListener('pointerdown', event => {
       if (event.button !== 0 || !event.isPrimary || animating || saving) return;
-      if (event.target instanceof Element && event.target.closest('.pet-share-btn')) return;
+      if (event.target instanceof Element && event.target.closest('.pet-share-btn, .swipe-photo-retry')) return;
       ignoredClick = false;
       card.dataset.returning = 'false';
       gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, active: false };
@@ -652,6 +750,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   }
 
   function render() {
+    if (viewMode !== 'deck') updateCovers();
     if (viewMode === 'grid' && renderGrid()) {
       return;
     }
@@ -672,19 +771,13 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       saveButton.setAttribute('aria-label', `收藏並看下一則，${item.name}`);
       const { deck } = cardFor(item);
       area.replaceChildren(deck);
+      updateCovers();
       if (refocus) deck.querySelector('.swipe-hit').focus({ preventScroll: true });
       prefetchAnimal?.(item.id);
       if (items[nextIndex + 1]?.id) prefetchAnimal?.(items[nextIndex + 1].id);
-      if (!busy && items.length - nextIndex <= 3 && items.length < total) {
-        api.prefetch?.('/api/listings', {
-          species,
-          centre_id: routeCentre,
-          age_key: ageFilter.value,
-          q: query,
-          status: 'listed',
-          page: currentPage + 1,
-          page_size: SWIPE_PAGE_SIZE,
-        });
+      if (!busy && deckIsVisible() && !navigator.connection?.saveData && items.length - nextIndex <= 5 && items.length < total && backgroundPage !== currentPage + 1) {
+        backgroundPage = currentPage + 1;
+        load(true);
       }
       return;
     }
@@ -694,7 +787,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     }
     const empty = el('div', 'swipe-empty');
     if (error) {
-      empty.append(el('h2', '', '未能載入檔案'), el('p', '', error), button('重試', 'swipe-chip', load));
+      empty.append(el('h2', '', '未能載入檔案'), el('p', '', error), button('重試', 'swipe-chip', () => load()));
     } else if (total) {
       empty.append(el('h2', '', '已瀏覽這批檔案'), button('重新瀏覽', 'swipe-chip', () => start()));
     } else if (species === 'other') {
@@ -715,7 +808,9 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   return {
     setRoute,
     setViewMode,
+    setActive: updateCovers,
     refreshSaved() {
+      updateCovers();
       if (viewMode === 'grid' && gridContainer) {
         for (const card of gridContainer.children) {
           const id = card.dataset?.listingId;
@@ -730,6 +825,8 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     },
     destroy() {
       disposed = true;
+      document.removeEventListener('visibilitychange', updateCovers);
+      for (const [url, entry] of covers) forgetCover(url, entry);
       disconnectObserver();
       clearTimeout(timer);
       clearTimeout(searchTimer);

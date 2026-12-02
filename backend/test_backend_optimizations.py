@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from . import live_story, research_api
 from .accounts_api import AuthRateLimiter, COOKIE, hash_token, router as accounts_router
@@ -325,6 +326,25 @@ class BackendOptimizationsTest(unittest.TestCase):
         self.assertEqual(len(payload['items']), 3)
         self.assertGreater(self.fake_db.observations.count_calls, before_counts)
         self.assertEqual(self.fake_db.observations.last_cursor.limit_calls, [8])
+
+    def test_list_preview_is_opt_in_and_preserves_card_and_source(self):
+        from . import server
+        photo = self.archive_root / self.fake_db.media.docs[0]['archive_relative_path']
+        photo.parent.mkdir(parents=True, exist_ok=True)
+        Image.new('RGB', (640, 480), '#833320').save(photo)
+        with patch.object(server, 'catalogue', self.catalogue):
+            client = TestClient(server.app, base_url='http://localhost')
+            plain = client.get('/api/listings').json()
+            bundled = client.get('/api/listings?include_previews=true').json()
+            with patch('backend.catalog.MAX_INLINE_CARDS', 0):
+                self.assertEqual(client.get('/api/listings?include_previews=true').json(), plain)
+        self.assertEqual(len(bundled['items']), 3)
+        for card in bundled['items']:
+            if card['id'] == HERO_LISTING:
+                self.assertTrue(card.pop('preview_data_url').startswith('data:image/webp;base64,'))
+            else:
+                self.assertNotIn('preview_data_url', card)
+        self.assertEqual(bundled, plain)
 
     def test_runtime_and_restore_indexes_cover_hot_queries(self):
         self.catalogue.ensure_indexes()

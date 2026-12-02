@@ -1,6 +1,6 @@
-import { ASSET_VERSION, SWIPE_PAGE_SIZE, el, ensureStylesheet, previewPhotoUrl } from './dom.js?v=30';
-import { createAccount } from './account.js?v=30';
-import { mountArticles, openGuide } from './learn.js?v=30';
+import { ASSET_VERSION, SWIPE_PAGE_SIZE, el, ensureStylesheet, previewPhotoUrl } from './dom.js?v=31';
+import { createAccount } from './account.js?v=31';
+import { mountArticles, openGuide } from './learn.js?v=31';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
@@ -316,7 +316,7 @@ const openProfile = async (id, { fromDeepLink = false } = {}) => {
       ensureStylesheet('/static/profile.css', 'animal-sheet-styles'),
     ]);
     if (ticket !== latestProfileTicket) return;
-    return openAnimal(id, {
+    const opened = openAnimal(id, {
       api,
       fromDeepLink,
       isSaved,
@@ -327,6 +327,8 @@ const openProfile = async (id, { fromDeepLink = false } = {}) => {
       onApply,
       onClose: () => swipeView?.refreshSaved(),
     }, detailRequest);
+    swipeView?.setActive();
+    return opened;
   } catch {
     announcements.textContent = '暫時未能載入動物檔案模組。';
   }
@@ -356,6 +358,7 @@ function ensureDiscover(route) {
       ...route,
       promise: readWhileModuleLoads('/api/listings', {
         species: route.species, centre_id: route.centreId, status: 'listed', page: 1, page_size: SWIPE_PAGE_SIZE,
+        include_previews: true,
       }),
     };
     discoverPromise = Promise.all([
@@ -708,6 +711,7 @@ function navigate(event) {
   if (screen) scrollPositions.set(screen, content.scrollTop);
   screen = next;
   for (const viewName of views) byId(viewName).hidden = screen !== viewName;
+  swipeView?.setActive();
   const activeTab = screen === 'privacy-policy' ? 'saved' : screen;
   for (const tab of document.querySelectorAll('[data-screen]')) {
     if (tab.dataset.screen === activeTab) tab.setAttribute('aria-current', 'page');
