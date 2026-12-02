@@ -1,5 +1,5 @@
-import { el, ensureStylesheet } from './dom.js?v=32';
-import { ICONS as SVGS } from './icons.js?v=32';
+import { el, ensureStylesheet } from './dom.js?v=33';
+import { ICONS as SVGS } from './icons.js?v=33';
 
 const QUESTIONS = [
   ['budget', '長期照顧預算', '', ['已有固定預算及儲備', '正在規劃開支', '尚未評估']],
@@ -109,7 +109,7 @@ export function createAccount({ api, onChange, navigate }) {
     if (oldId && oldId !== user?.id) quizDraft = {};
     loaded = true;
     renderAccount();
-    onChange?.(user);
+    onChange?.(user, oldId);
     return user;
   }
 

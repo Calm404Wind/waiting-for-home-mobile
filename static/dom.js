@@ -1,4 +1,4 @@
-export const ASSET_VERSION = '32';
+export const ASSET_VERSION = '33';
 
 export const SWIPE_PAGE_SIZE = 14;
 export const SWIPE_VIEW_MODE_KEY = 'waitingForHomeDiscoverView';

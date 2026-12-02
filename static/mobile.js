@@ -1,6 +1,6 @@
-import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=32';
-import { createAccount } from './account.js?v=32';
-import { mountArticles, openGuide } from './learn.js?v=32';
+import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=33';
+import { createAccount } from './account.js?v=33';
+import { mountArticles, openGuide } from './learn.js?v=33';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
@@ -119,13 +119,14 @@ async function request(method, path, { params = {}, body, silent = false } = {})
 
   let pendingRequest = inflightGets.get(key);
   if (!pendingRequest) {
+    const generation = discoverGeneration;
     pendingRequest = fetchJson('GET', url, { cacheable: !gatedSession, silent })
       .then(payload => {
-        if (!gatedSession) writeSnapshotCache(key, payload);
+        if (!gatedSession && generation === discoverGeneration) writeSnapshotCache(key, payload);
         return payload;
       })
       .finally(() => {
-        inflightGets.delete(key);
+        if (inflightGets.get(key) === pendingRequest) inflightGets.delete(key);
       });
     inflightGets.set(key, pendingRequest);
   }
@@ -164,7 +165,9 @@ const prefetchedAnimals = new Set();
 function prefetchAnimal(id) {
   if (gatedSession || !validId(id) || prefetchedAnimals.has(id)) return;
   prefetchedAnimals.add(id);
+  const generation = discoverGeneration;
   scheduleIdle(() => {
+    if (discoverGeneration !== generation) return;
     const encoded = encodeURIComponent(id);
     api.prefetch(`/api/listings/${encoded}`);
     api.prefetch(`/api/listings/${encoded}/story`);
@@ -173,7 +176,9 @@ function prefetchAnimal(id) {
 
 let swipeView, insightsView, installEvent, screen = '';
 let discoverPromise = null;
+let discoverGeneration = 0;
 let homeSwipeStart = null, homeSwipeStartAt = 0;
+let discoverWarmup = null;
 let latestDiscoverRoute = { centreId: '', species: '' };
 let insightsPromise = null;
 let pendingMapShortcut = false;
@@ -191,7 +196,22 @@ const isSaved = id => favorites().some(item => item.id === id);
 const isLiked = id => account.getUser()?.likes?.includes(id) ?? false;
 const pending = new Set();
 
+function clearSwipeSession() {
+  discoverGeneration++;
+  clearDiscoverWarmup();
+  homeSwipeStart = null;
+  homeSwipeStartAt = 0;
+  swipeView?.destroy();
+  swipeView = null;
+  discoverPromise = null;
+  byId('swipe-root').replaceChildren();
+  snapshotCache.clear();
+  inflightGets.clear();
+  prefetchedAnimals.clear();
+}
+
 function testAccessRequired(path, useKey, silent = false) {
+  clearSwipeSession();
   const detailId = path.startsWith('/api/listings/') ? path.slice('/api/listings/'.length).split('/', 1)[0] : '';
   const profileId = detailId || document.querySelector('.animal-sheet[open]')?.dataset.listingId;
   const returnUrl = new URL('/', location.origin);
@@ -248,7 +268,11 @@ function updateGreeting() {
   }
 }
 
-function refreshAccount() {
+function refreshAccount(user, previousId) {
+  if (previousId && previousId !== user?.id) {
+    clearSwipeSession();
+    if (screen === 'discover') ensureDiscover(latestDiscoverRoute);
+  }
   const count = favorites().length;
   byId('header-count').textContent = String(count);
   byId('header-count').hidden = count < 1;
@@ -346,14 +370,56 @@ function buildModuleSkeleton(kind) {
   return wrap;
 }
 
+function requestOpeningCover(url, priority) {
+  const image = new Image();
+  image.fetchPriority = priority;
+  image.decoding = 'async';
+  image.referrerPolicy = 'no-referrer';
+  image.src = url;
+  return image;
+}
+
+function clearDiscoverWarmup() {
+  const image = discoverWarmup?.coverImage;
+  if (discoverWarmup) discoverWarmup.coverImage = null;
+  discoverWarmup = null;
+  if (image && !image.complete) image.removeAttribute('src');
+}
+
+function warmDiscoverOnIntent() {
+  const connection = navigator.connection;
+  if (discoverWarmup || screen !== 'home' || swipeView || discoverPromise || !homeSwipeStart ||
+      document.hidden || document.querySelector('dialog[open]') || Date.now() - homeSwipeStartAt >= SNAPSHOT_CACHE_MS ||
+      connection?.saveData || /^(slow-2g|2g|3g)$/.test(connection?.effectiveType || '')) return;
+  try { if (sessionStorage.getItem(SWIPE_VIEW_MODE_KEY) === 'grid') return; } catch {}
+  const warm = {};
+  discoverWarmup = warm;
+  homeSwipeStart.then(seed => {
+    if (discoverWarmup !== warm || document.hidden || screen !== 'home' || document.querySelector('dialog[open]')) return;
+    const url = previewPhotoUrl(seed?.items?.[0]?.photo_url, 'swipe');
+    if (url) warm.coverImage = requestOpeningCover(url, 'low');
+  });
+}
+
+for (const link of document.querySelectorAll('a[href="#discover"]')) {
+  link.addEventListener('pointerdown', event => { if (event.isPrimary && event.button === 0) warmDiscoverOnIntent(); });
+  link.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse') warmDiscoverOnIntent(); });
+  link.addEventListener('focus', warmDiscoverOnIntent);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) clearDiscoverWarmup(); });
+
 function ensureDiscover(route) {
   latestDiscoverRoute = route;
   if (swipeView) {
     swipeView.setRoute(latestDiscoverRoute);
     return Promise.resolve(swipeView);
   }
-  if (route.species || route.centreId) byId('swipe-root').querySelector('.wfh-deck-opening-photo')?.remove();
+  if (route.species || route.centreId) {
+    clearDiscoverWarmup();
+    byId('swipe-root').querySelector('.wfh-deck-opening-photo')?.remove();
+  }
   if (!discoverPromise) {
+    const generation = discoverGeneration;
     const root = byId('swipe-root');
     root.replaceChildren(buildModuleSkeleton('discover'));
     const initialPage = {
@@ -364,8 +430,12 @@ function ensureDiscover(route) {
       }),
     };
     if (!route.species && !route.centreId && homeSwipeStart && Date.now() - homeSwipeStartAt < SNAPSHOT_CACHE_MS) {
+      initialPage.coverImage = discoverWarmup?.coverImage;
+      discoverWarmup = initialPage;
       initialPage.seed = homeSwipeStart.then(seed => {
-        if (swipeView || screen !== 'discover' || latestDiscoverRoute.species || latestDiscoverRoute.centreId || document.hidden) return seed;
+        if (generation !== discoverGeneration) return null;
+        if (swipeView || screen !== 'discover' || latestDiscoverRoute.species || latestDiscoverRoute.centreId ||
+            document.hidden || document.querySelector('dialog[open]')) return seed;
         try { if (sessionStorage.getItem(SWIPE_VIEW_MODE_KEY) === 'grid') return seed; } catch {}
         const first = seed?.items?.[0];
         const preview = embeddedCover(first);
@@ -377,21 +447,20 @@ function ensureDiscover(route) {
         }
         const url = previewPhotoUrl(first?.photo_url, 'swipe');
         if (url) {
-          const image = new Image();
-          image.fetchPriority = 'high';
-          image.referrerPolicy = 'no-referrer';
-          image.decoding = 'async';
-          initialPage.coverImage = image;
-          image.src = url;
+          const image = initialPage.coverImage;
+          if (image?.getAttribute('src') === url) image.fetchPriority = 'high';
+          else initialPage.coverImage = requestOpeningCover(url, 'high');
         }
         return seed;
       });
-    }
+    } else clearDiscoverWarmup();
     discoverPromise = Promise.all([
       loadModule('./swipe.js'),
       ensureStylesheet('/static/swipe.css', 'waiting-for-home-swipe-css'),
     ])
       .then(([{ mountSwipe }]) => {
+        if (generation !== discoverGeneration) return null;
+        discoverWarmup = null;
         root.replaceChildren();
         swipeView = mountSwipe(root, {
           initialRoute: latestDiscoverRoute,
@@ -408,6 +477,8 @@ function ensureDiscover(route) {
         return swipeView;
       })
       .catch(() => {
+        if (generation !== discoverGeneration) return null;
+        clearDiscoverWarmup();
         discoverPromise = null;
         const retry = newText('button', '重試');
         retry.type = 'button';
@@ -739,6 +810,7 @@ function navigate(event) {
   const content = byId('app-content');
   if (screen) scrollPositions.set(screen, content.scrollTop);
   screen = next;
+  if (screen !== 'discover') clearDiscoverWarmup();
   for (const viewName of views) byId(viewName).hidden = screen !== viewName;
   swipeView?.setActive();
   const activeTab = screen === 'privacy-policy' ? 'saved' : screen;
@@ -801,6 +873,15 @@ function updatePhoneClock() {
 }
 
 window.addEventListener('hashchange', navigate);
+byId('group-logout').addEventListener('submit', clearSwipeSession);
+new MutationObserver(records => {
+  if (!records.some(({target}) => target.tagName === 'DIALOG')) return;
+  if (document.querySelector('dialog[open]')) clearDiscoverWarmup();
+  swipeView?.setActive();
+}).observe(document.body, {subtree:true, attributes:true, attributeFilter:['open']});
+window.addEventListener('pageshow', event => {
+  if (event.persisted && gatedSession) location.reload();
+});
 account.view(byId('account-root'), byId('account-footer'));
 mountArticles(byId('home-articles'));
 updatePhoneClock();

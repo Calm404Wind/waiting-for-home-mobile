@@ -1,5 +1,5 @@
-import { el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=32';
-import { ICONS } from './icons.js?v=32';
+import { el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=33';
+import { ICONS } from './icons.js?v=33';
 
 const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗'], ['other', '其他']];
 const number = new Intl.NumberFormat('zh-HK');
@@ -113,6 +113,13 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   let backgroundPage = 0;
   let seedRelease = null;
   let initialCoverPage = initialPage;
+  let coverMs = 0, dwellMs = 0, pageMs = 0, missedInARow = 0;
+  let shownId = '', shownAt = 0;
+
+  // Weight recent observations so the buffer follows a change of connection or swipe pace.
+  function recent(previous, sample) {
+    return previous ? previous * 0.65 + sample * 0.35 : sample;
+  }
 
   function deckIsVisible() {
     return !disposed && viewMode === 'deck' && !document.hidden && !root.closest('[hidden]') && !document.querySelector('dialog[open]');
@@ -123,6 +130,12 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     entry.image.onload = entry.image.onerror = null;
     if (entry.state === 'loading') entry.image.removeAttribute('src');
     entry.image.remove();
+  }
+
+  function releaseInitialCover() {
+    const image = initialCoverPage?.coverImage;
+    if (image && !image.complete) image.removeAttribute('src');
+    initialCoverPage = null;
   }
 
   function getCover(url, priority) {
@@ -137,11 +150,14 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     image.decoding = 'async';
     image.referrerPolicy = 'no-referrer';
     image.fetchPriority = priority;
+    const startedAt = performance.now();
     const entry = {image, state:'loading'};
     covers.set(url, entry);
     function settle(state) {
-      if (covers.get(url) !== entry) return;
+      if (covers.get(url) !== entry || entry.state !== 'loading') return;
       entry.state = state;
+      // The first image may already have finished before this view was mounted.
+      if (state === 'ready' && !reuse) coverMs = recent(coverMs, performance.now() - startedAt);
       updateCovers();
     }
     image.onload = () => {
@@ -150,10 +166,9 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     };
     image.onerror = () => settle('error');
     if (!reuse) image.src = url;
-    else if (image.complete) {
-      if (image.naturalWidth) image.onload();
-      else image.onerror();
-    }
+    else if (image.complete) queueMicrotask(() => {
+      if (covers.get(url) === entry) image.naturalWidth ? image.onload() : image.onerror();
+    });
     return entry;
   }
 
@@ -163,19 +178,37 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     const visible = deckIsVisible();
     const connection = navigator.connection;
     const slow = /^(slow-2g|2g|3g)$/.test(connection?.effectiveType || '');
-    const ahead = connection?.saveData ? 0 : (slow ? 2 : 4);
-    const upcoming = items.slice(nextIndex + 1, nextIndex + 1 + ahead).map(row => previewPhotoUrl(row.photo_url, 'swipe')).filter(Boolean);
-    const status = covers.get(current)?.state;
-    const foregroundPending = current && (!status || status === 'loading');
-    const allowed = foregroundPending ? upcoming.slice(0, slow ? 0 : 1) : upcoming;
+    const maxAhead = connection?.saveData ? 0 : (slow ? 2 : 4);
+    const upcoming = items.slice(nextIndex + 1, nextIndex + 1 + maxAhead).map(row => previewPhotoUrl(row.photo_url, 'swipe')).filter(Boolean);
+    // Aim to cover one transfer time plus one spare card, within the device's limit.
+    const measuredLead = coverMs && dwellMs ? Math.ceil(coverMs / dwellMs) : 0;
+    const needed = Math.max(measuredLead || maxAhead, missedInARow);
+    const target = Math.min(maxAhead, needed + 1);
     const previous = items.slice(Math.max(0, nextIndex - 2), nextIndex).map(row => previewPhotoUrl(row.photo_url, 'swipe'));
+    if (!visible || !item) shownId = '';
+    if (!visible && initialCoverPage?.coverImage) releaseInitialCover();
     for (const [url, entry] of covers) {
-      if (url === current || (entry.state === 'ready' && previous.includes(url))) continue;
-      if (!upcoming.includes(url) || (entry.state === 'loading' && (!visible || !allowed.includes(url)))) forgetCover(url, entry);
+      const inWindow = url === current || upcoming.includes(url) || (entry.state === 'ready' && previous.includes(url));
+      if (!inWindow || (!visible && entry.state === 'loading')) forgetCover(url, entry);
     }
     if (!visible || !item) return;
     const card = area.querySelector('.swipe-card');
     if (card?.dataset.listingId !== item.id) return;
+    if (shownId !== item.id) {
+      shownId = item.id;
+      shownAt = performance.now();
+    }
+    const fallingBehind = missedInARow >= 2 || measuredLead >= 2;
+    const limit = connection?.saveData || (slow && !fallingBehind) ? 1 : 2;
+    // Keep useful in-flight transfers, except when a nearer foreground request needs their slot.
+    const currentNeedsSlot = current && (!covers.has(current) || covers.get(current).state === 'loading');
+    let inFlight = currentNeedsSlot ? 1 : 0;
+    for (const url of new Set(upcoming)) {
+      const entry = covers.get(url);
+      if (url === current || entry?.state !== 'loading') continue;
+      if (inFlight < limit) inFlight++;
+      else forgetCover(url, entry);
+    }
     if (current) {
       const entry = getCover(current, 'high');
       const photoBox = card.querySelector('.pet-photo');
@@ -199,17 +232,29 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
         }
       }
     }
-    const limit = slow ? 1 : 2;
-    let loading = [...covers.values()].filter(entry => entry.state === 'loading').length;
-    for (const url of allowed) {
-      if (loading >= limit) break;
+    const gap = upcoming.findIndex(url => covers.get(url)?.state !== 'ready');
+    const readyRun = gap < 0 ? upcoming.length : gap;
+    // Refill promptly when the next cards aren't decoded. With enough stock, top up one at a time.
+    const slots = readyRun >= needed ? 1 : limit;
+    const queue = upcoming.slice(0, target);
+    if (fallingBehind && queue.length > 1) {
+      // When a cover takes several swipes, give one future card enough lead time to finish.
+      // Keep the immediate next card first whenever both slots are available.
+      const lead = Math.min(queue.length, Math.max(2, measuredLead, missedInARow));
+      const [future] = queue.splice(lead - 1, 1);
+      queue.splice(inFlight < slots - 1 ? 1 : 0, 0, future);
+    }
+    for (const url of queue) {
+      if (inFlight >= slots) break;
       if (!covers.has(url)) {
-        getCover(url, 'low');
-        loading++;
+        const priority = url === upcoming[0] && covers.get(current)?.state === 'ready' ? 'auto' : 'low';
+        getCover(url, priority);
+        inFlight++;
       }
     }
   }
   document.addEventListener('visibilitychange', updateCovers);
+  navigator.connection?.addEventListener?.('change', updateCovers);
 
   function disconnectObserver() {
     if (moreObserver) {
@@ -254,6 +299,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     const refocus = document.activeElement === undoBtn;
     const last = skippedStack.pop();
     hideUndoToast();
+    shownId = '';
     nextIndex = last.index;
     announced.textContent = `已復原 ${last.item.name}`;
     render();
@@ -314,9 +360,12 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
 
   function start(transition = false) {
     requestId += 1;
-    if (requestId > 1) initialCoverPage = null;
+    if (requestId > 1) releaseInitialCover();
     seedRelease = null;
     backgroundPage = 0;
+    shownId = '';
+    dwellMs = 0;
+    missedInARow = 0;
     for (const [url, entry] of covers) forgetCover(url, entry);
     const active = requestId;
     const current = area.querySelector('.swipe-card');
@@ -383,6 +432,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
         if (typeof firstPage.seed.then === 'function') Promise.resolve(firstPage.seed).then(showSeed, () => {});
         else showSeed(firstPage.seed);
       }
+      const requestedAt = performance.now();
       const data = await (reuseFirstPage ? firstPage.promise : api.get('/api/listings', {
         species,
         centre_id: routeCentre,
@@ -394,6 +444,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
         include_previews: true,
       }));
       if (disposed || active !== requestId) return;
+      if (!reuseFirstPage) pageMs = recent(pageMs, performance.now() - requestedAt);
       currentPage = requestedPage;
       if (requestedPage === 1 && seedRelease) {
         const same = seedRelease === data.release_date && total === data.total &&
@@ -433,6 +484,11 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   function depart(direction, item, card) {
     animating = true;
     const departedIndex = nextIndex;
+    if (shownId === item.id && deckIsVisible()) {
+      dwellMs = recent(dwellMs, performance.now() - shownAt);
+      const cover = covers.get(previewPhotoUrl(item.photo_url, 'swipe'));
+      missedInARow = cover?.state === 'loading' ? missedInARow + 1 : 0;
+    }
     announced.textContent = direction === 'right' ? `已收藏 ${item.name}` : `已略過 ${item.name}`;
     if (direction === 'left') {
       skippedStack.push({ index: departedIndex, item });
@@ -821,12 +877,14 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       if (refocus) deck.querySelector('.swipe-hit').focus({ preventScroll: true });
       prefetchAnimal?.(item.id);
       if (items[nextIndex + 1]?.id) prefetchAnimal?.(items[nextIndex + 1].id);
-      if (currentPage && !busy && deckIsVisible() && !navigator.connection?.saveData && items.length - nextIndex <= 5 && items.length < total && backgroundPage !== currentPage + 1) {
+      const pageLead = dwellMs && pageMs ? Math.min(10, 4 + Math.ceil(pageMs / dwellMs)) : 5;
+      if (currentPage && !busy && deckIsVisible() && !navigator.connection?.saveData && items.length - nextIndex <= pageLead && items.length < total && backgroundPage !== currentPage + 1) {
         backgroundPage = currentPage + 1;
         load(true);
       }
       return;
     }
+    updateCovers();
     if (busy && !error) {
       area.replaceChildren(renderSkeleton());
       return;
@@ -871,7 +929,9 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     },
     destroy() {
       disposed = true;
+      releaseInitialCover();
       document.removeEventListener('visibilitychange', updateCovers);
+      navigator.connection?.removeEventListener?.('change', updateCovers);
       for (const [url, entry] of covers) forgetCover(url, entry);
       disconnectObserver();
       clearTimeout(timer);
