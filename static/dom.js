@@ -1,6 +1,20 @@
-export const ASSET_VERSION = '29';
+export const ASSET_VERSION = '30';
+
+export const SWIPE_PAGE_SIZE = 14;
 
 const stylesheetPromises = new Map();
+
+export function previewPhotoUrl(path, view = 'card') {
+  if (typeof path !== 'string' || !path) return null;
+  try {
+    const url = new URL(path, location.origin);
+    if (url.origin !== location.origin || !/^\/media\/[\w-]+$/.test(url.pathname)) return null;
+    url.searchParams.set('view', view);
+    return url.pathname + url.search;
+  } catch {
+    return null;
+  }
+}
 
 export function el(tag, className = '', text) {
   const node = document.createElement(tag);

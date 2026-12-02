@@ -1,5 +1,5 @@
-import { el, ensureStylesheet } from './dom.js?v=29';
-import { ICONS as SVGS } from './icons.js?v=29';
+import { el, ensureStylesheet } from './dom.js?v=30';
+import { ICONS as SVGS } from './icons.js?v=30';
 
 const QUESTIONS = [
   ['budget', '長期照顧預算', '', ['已有固定預算及儲備', '正在規劃開支', '尚未評估']],

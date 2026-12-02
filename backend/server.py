@@ -16,6 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .accounts_api import router as accounts_router
 from .catalog import Catalogue
+from .previews import ORIGINAL_TYPES, photo_preview
 from .research_api import router as research_router
 
 
@@ -219,16 +220,28 @@ def listing_story(listing_id: str, refresh: bool = False):
 
 
 @app.get('/api/dashboard')
-def dashboard(species: Species = '', organisation_id: Annotated[str, Query(max_length=80)] = ''):
-    return catalogue.dashboard(species, organisation_id)
+def dashboard(species: Species = '', organisation_id: Annotated[str, Query(max_length=80)] = '',
+              include_districts: bool = True):
+    return catalogue.dashboard(species, organisation_id, include_districts)
+
+
+@app.get('/api/map-districts')
+def map_districts():
+    return FileResponse(BACKEND / 'data' / 'districts.geojson', media_type='application/geo+json')
 
 
 @app.get('/media/{media_id}')
-def media(media_id: str):
+def media(media_id: str, view: Literal['original', 'card', 'thumb'] = 'original'):
     file = catalogue.media_file(media_id)
     if file is None:
         raise HTTPException(404, '找不到可檢視的照片。')
-    return FileResponse(
-        file,
-        headers={'Cache-Control': 'private, max-age=86400, immutable', 'X-Content-Type-Options': 'nosniff'},
-    )
+    try:
+        stat = file.stat()
+    except FileNotFoundError:
+        raise HTTPException(404, '找不到可檢視的照片。') from None
+    headers = {'Cache-Control': 'private, max-age=86400, immutable', 'X-Content-Type-Options': 'nosniff'}
+    if view != 'original':
+        preview = photo_preview(file, view, stat)
+        if preview is not None:
+            return Response(preview, media_type='image/webp', headers=headers)
+    return FileResponse(file, media_type=ORIGINAL_TYPES.get(file.suffix.lower()), stat_result=stat, headers=headers)

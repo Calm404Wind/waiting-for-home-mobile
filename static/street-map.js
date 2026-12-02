@@ -1,10 +1,5 @@
 import './vendor/leaflet/leaflet.js';
-import { ensureStylesheet } from './dom.js?v=29';
-import { createAerialLayer } from './hk-aerial.js?v=29';
-
-export function ensureLeafletStyles() {
-  return ensureStylesheet('/static/vendor/leaflet/leaflet.css', 'waiting-for-home-leaflet-css');
-}
+import { createAerialLayer } from './hk-aerial.js?v=30';
 
 // Both basemaps and the centre pins use the same geographic coordinates.
 export function createStreetMap(canvas, points, selected, makePin, onUnavailable, onNotice) {

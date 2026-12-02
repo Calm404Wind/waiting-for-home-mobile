@@ -1,7 +1,6 @@
-import { el, ensureStylesheet, iconPill, makeButton } from './dom.js?v=29';
-import { ICONS } from './icons.js?v=29';
+import { el, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE } from './dom.js?v=30';
+import { ICONS } from './icons.js?v=30';
 
-const PAGE_SIZE = 14;
 const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗'], ['other', '其他']];
 const number = new Intl.NumberFormat('zh-HK');
 
@@ -9,17 +8,7 @@ function button(label, className, onClick) {
   return makeButton(className, label, onClick);
 }
 
-function safePhoto(path) {
-  if (!path) return null;
-  try {
-    const url = new URL(path, location.origin);
-    return url.origin === location.origin && url.pathname.startsWith('/media/') ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
-export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, toggleSaved, onGuide, onShare, initialRoute = {} }) {
+export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, toggleSaved, onGuide, onShare, initialRoute = {}, initialPage = null }) {
   const scope = el('section', 'swipe-screen');
   scope.setAttribute('aria-label', '滑動探索領養');
   ensureStylesheet('/static/swipe.css', 'waiting-for-home-swipe-css').catch(() => {});
@@ -266,15 +255,19 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     render();
     try {
       const requestedPage = currentPage + 1;
-      const data = await api.get('/api/listings', {
+      const firstPage = initialPage;
+      initialPage = null;
+      const reuseFirstPage = firstPage && requestedPage === 1 && !ageFilter.value && !query
+        && firstPage.centreId === routeCentre && firstPage.species === species;
+      const data = await (reuseFirstPage ? firstPage.promise : api.get('/api/listings', {
         species,
         centre_id: routeCentre,
         age_key: ageFilter.value,
         q: query,
         status: 'listed',
         page: requestedPage,
-        page_size: PAGE_SIZE,
-      });
+        page_size: SWIPE_PAGE_SIZE,
+      }));
       if (disposed || active !== requestId) return;
       currentPage = requestedPage;
       total = data.total;
@@ -388,7 +381,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     pawHolder.innerHTML = ICONS.paw;
     cover.append(pawHolder, el('span', '', '暫無機構相片'));
 
-    const photo = safePhoto(item.photo_url);
+    const photo = previewPhotoUrl(item.photo_url);
     if (photo) {
       const image = el('img', 'swipe-portrait');
       image.alt = `${item.name} 的待領養相片`;
@@ -455,11 +448,12 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
 
     const stack = el('div', 'swipe-stack');
     stack.setAttribute('aria-hidden', 'true');
-    const following = safePhoto(items[nextIndex + 1]?.photo_url);
+    const following = previewPhotoUrl(items[nextIndex + 1]?.photo_url);
     if (following) {
       const image = document.createElement('img');
       image.alt = '';
       image.decoding = 'async';
+      image.fetchPriority = 'low';
       image.referrerPolicy = 'no-referrer';
       image.addEventListener('error', () => image.remove(), { once: true });
       image.src = following;
@@ -491,6 +485,10 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       reaction.dataset.side = x < 0 ? 'left' : 'right';
       reaction.style.opacity = String(Math.min(1, Math.abs(x) / 94));
     });
+    // A browser fling after a handled horizontal drag can consume the user's next tap.
+    card.addEventListener('touchmove', event => {
+      if (gesture?.active && event.cancelable) event.preventDefault();
+    }, { passive: false });
     const end = (event, cancelled) => {
       if (!gesture || event.pointerId !== gesture.id) return;
       const x = event.clientX - gesture.x;
@@ -531,7 +529,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     fallback.innerHTML = ICONS.paw;
     photoBox.append(fallback);
 
-    const photo = safePhoto(item.photo_url);
+    const photo = previewPhotoUrl(item.photo_url, 'thumb');
     if (photo) {
       const img = el('img');
       img.alt = `${item.name} 的待領養相片`;
@@ -685,7 +683,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
           q: query,
           status: 'listed',
           page: currentPage + 1,
-          page_size: PAGE_SIZE,
+          page_size: SWIPE_PAGE_SIZE,
         });
       }
       return;

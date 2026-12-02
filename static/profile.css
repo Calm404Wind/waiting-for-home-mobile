@@ -34,6 +34,7 @@ body:has(> .animal-sheet[open]) { overflow:hidden; }
 .as-gallery-controls span { min-width:45px; text-align:center; font-variant-numeric:tabular-nums; font-weight:700; color:var(--as-muted); }
 .as-gallery-footer a,.as-links a,.as-photo-list a { color:var(--as-link); font-weight:700; text-decoration:underline; text-underline-offset:.24em; }
 .as-gallery-footer a { padding:9px 0; }
+.as-gallery-links { display:flex; flex-wrap:wrap; gap:0 12px; }
 .as-card { padding:18px 20px; margin-bottom:14px; background:var(--app-surface-solid); border:1px solid var(--app-border-subtle); border-radius:22px; overflow-wrap:anywhere; box-shadow:none; }
 .as-card h2,.as-card h3 { margin:0; line-height:1.2; font-family:var(--app-display,'Noto Serif TC',Georgia,serif); }
 .as-card h3 { font-size:1.12rem; font-weight:900; }

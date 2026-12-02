@@ -428,7 +428,7 @@ class Catalogue:
 
         return self.snapshot_memo(('timeline',), build, depends_on_photos=False)
 
-    def dashboard(self, species, organisation_id):
+    def dashboard(self, species, organisation_id, include_districts=True):
         def build(release):
             docs = list(self.db.observations.find(self.query_filter(release, species, organisation_id), OBS)
                         .sort([('snapshot_date', -1), ('name', 1), ('_id', 1)]))
@@ -466,12 +466,15 @@ class Catalogue:
             return dict(total=len(docs), unknown_centre=placement[None], centre_unavailable_count=len(docs) - placement[None] - plotted,
                         map_coverage=map_coverage,
                         release_date=release['catalogue_as_of'], older_count=sum(row['snapshot_date'] < release['catalogue_as_of'] for row in docs),
-                        centres=centres, districts_geojson=self.geography('districts.geojson'), districts_source_url=DISTRICT_SOURCE,
+                        centres=centres, districts_source_url=DISTRICT_SOURCE,
                         ages=[dict(key=code, label=label, count=ages[code]) for code, label in AGE_LABELS.items()],
                         timeline=timeline, timeline_source_url=series_source, timeline_source_label='香港拯救貓狗協會每月領養報告',
                         listings=sample, organisations=self.organisation_options(release))
 
-        return self.snapshot_memo(('dashboard', species, organisation_id), build)
+        summary = self.snapshot_memo(('dashboard', species, organisation_id), build)
+        if include_districts:
+            return {**summary, 'districts_geojson': self.geography('districts.geojson')}
+        return summary
 
     def overview(self):
         def build(release):

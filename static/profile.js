@@ -1,6 +1,6 @@
-import { el as element, ensureStylesheet } from './dom.js?v=29';
-import { ICONS } from './icons.js?v=29';
-import { elapsedSummary } from './wait-labels.js?v=29';
+import { el as element, ensureStylesheet, previewPhotoUrl } from './dom.js?v=30';
+import { ICONS } from './icons.js?v=30';
+import { elapsedSummary } from './wait-labels.js?v=30';
 
 
 const SPECIES = { cat: '貓', dog: '狗' };
@@ -84,13 +84,13 @@ function gallery(item, name) {
     picture.draggable = false;
     picture.loading = index ? 'lazy' : 'eager';
     picture.addEventListener('error', () => { picture.hidden = true; placeholder.hidden = false; });
-    picture.src = photo.url;
+    picture.src = previewPhotoUrl(photo.url) || photo.url;
     slide.append(placeholder, picture);
     strip.append(slide);
   }
   const footer = element('div', 'as-gallery-footer');
   const controls = element('div', 'as-gallery-controls');
-  const original = element('span');
+  const original = element('span', 'as-gallery-links');
   const indexLabel = element('span');
   indexLabel.setAttribute('aria-live', 'polite');
   let current = 0;
@@ -108,6 +108,7 @@ function gallery(item, name) {
     previous.disabled = current === 0;
     next.disabled = current === images.length - 1;
     original.replaceChildren();
+    appendSource(original, '查看原圖 ↗', images[current].url);
     appendSource(original, '照片來源 ↗', images[current].source);
   }
   function go(index) {
@@ -395,7 +396,7 @@ export function closeAnimal() {
   return true;
 }
 
-export function openAnimal(listingId, options) {
+export function openAnimal(listingId, options, initialDetail) {
   if (!isListingId(listingId) || !options?.api?.get) return false;
   if (activeProfile?.dialog.open && activeProfile.dialog.dataset.listingId === listingId) return true;
   recentOptions = options;
@@ -415,11 +416,11 @@ export function openAnimal(listingId, options) {
   } catch {
     entry = null;
   }
-  showAnimal(listingId, options, entry);
+  showAnimal(listingId, options, entry, initialDetail);
   return true;
 }
 
-function showAnimal(listingId, { api, isSaved, toggleSaved, isLiked, toggleLike, onShare, onApply, onClose }, entry) {
+function showAnimal(listingId, { api, isSaved, toggleSaved, isLiked, toggleLike, onShare, onApply, onClose }, entry, initialDetail) {
   if (activeProfile?.dialog.open && activeProfile.dialog.dataset.listingId === listingId && activeProfile.entry?.key === entry?.key) return;
   const previousFocus = document.activeElement;
   activeProfile?.dialog.close();
@@ -488,7 +489,9 @@ function showAnimal(listingId, { api, isSaved, toggleSaved, isLiked, toggleLike,
     body.replaceChildren(buildProfileSkeleton());
     let fetched = false;
     try {
-      item = await api.get(`/api/listings/${encodeURIComponent(listingId)}`);
+      const detail = initialDetail || api.get(`/api/listings/${encodeURIComponent(listingId)}`);
+      initialDetail = null;
+      item = await detail;
       if (!dialog.open) return;
       fetched = true;
       if (item?.id !== listingId) throw new Error('Unexpected profile response');

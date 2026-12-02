@@ -1,6 +1,6 @@
-import { ASSET_VERSION, el, ensureStylesheet } from './dom.js?v=29';
-import { createAccount } from './account.js?v=29';
-import { mountArticles, openGuide } from './learn.js?v=29';
+import { ASSET_VERSION, SWIPE_PAGE_SIZE, el, ensureStylesheet, previewPhotoUrl } from './dom.js?v=30';
+import { createAccount } from './account.js?v=30';
+import { mountArticles, openGuide } from './learn.js?v=30';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
@@ -11,7 +11,7 @@ const newText = (tag, text, className = '') => el(tag, className, text);
 const snapshotCache = new Map();
 const inflightGets = new Map();
 const modulePromises = new Map();
-let gatedSession = location.hostname.endsWith('.trycloudflare.com');
+let gatedSession = location.hostname.endsWith('.trycloudflare.com') || location.hostname.endsWith('.app.lhr.life');
 
 function loadModule(path) {
   let pendingModule = modulePromises.get(path);
@@ -135,12 +135,19 @@ async function request(method, path, { params = {}, body, silent = false } = {})
 const api = {
   get: (path, params) => request('GET', path, { params }),
   prefetch: (path, params) => {
-    request('GET', path, { params, silent: true }).catch(() => {});
+    if (!gatedSession) request('GET', path, { params, silent: true }).catch(() => {});
   },
   post: (path, body) => request('POST', path, { body }),
   put: (path, body) => request('PUT', path, { body }),
   delete: path => request('DELETE', path),
 };
+
+function readWhileModuleLoads(path, params) {
+  const pending = api.get(path, params);
+  // The view handles errors, including a response that arrives before its JavaScript.
+  pending.catch(() => {});
+  return pending;
+}
 
 const validId = id => typeof id === 'string' && /^listing_[\w-]{1,200}$/.test(id);
 const photoUrl = path => (typeof path === 'string' && /^\/media\/[\w-]+$/.test(path) ? path : null);
@@ -155,7 +162,7 @@ function scheduleIdle(callback) {
 
 const prefetchedAnimals = new Set();
 function prefetchAnimal(id) {
-  if (!validId(id) || prefetchedAnimals.has(id)) return;
+  if (gatedSession || !validId(id) || prefetchedAnimals.has(id)) return;
   prefetchedAnimals.add(id);
   scheduleIdle(() => {
     const encoded = encodeURIComponent(id);
@@ -302,6 +309,7 @@ const onApply = async item => {
 const openProfile = async (id, { fromDeepLink = false } = {}) => {
   if (!validId(id)) return;
   const ticket = ++latestProfileTicket;
+  const detailRequest = readWhileModuleLoads('/api/listings/' + encodeURIComponent(id));
   try {
     const [{ openAnimal }] = await Promise.all([
       loadModule('./profile.js'),
@@ -318,7 +326,7 @@ const openProfile = async (id, { fromDeepLink = false } = {}) => {
       onShare,
       onApply,
       onClose: () => swipeView?.refreshSaved(),
-    });
+    }, detailRequest);
   } catch {
     announcements.textContent = '暫時未能載入動物檔案模組。';
   }
@@ -344,6 +352,12 @@ function ensureDiscover(route) {
   if (!discoverPromise) {
     const root = byId('swipe-root');
     root.replaceChildren(buildModuleSkeleton('discover'));
+    const initialPage = {
+      ...route,
+      promise: readWhileModuleLoads('/api/listings', {
+        species: route.species, centre_id: route.centreId, status: 'listed', page: 1, page_size: SWIPE_PAGE_SIZE,
+      }),
+    };
     discoverPromise = Promise.all([
       loadModule('./swipe.js'),
       ensureStylesheet('/static/swipe.css', 'waiting-for-home-swipe-css'),
@@ -352,6 +366,7 @@ function ensureDiscover(route) {
         root.replaceChildren();
         swipeView = mountSwipe(root, {
           initialRoute: latestDiscoverRoute,
+          initialPage,
           api,
           openProfile: id => openProfile(id),
           prefetchAnimal,
@@ -390,13 +405,14 @@ function ensureInsights(showMap = false) {
   if (!insightsPromise) {
     const root = byId('insights-root');
     root.replaceChildren(buildModuleSkeleton('insights'));
+    const initialDashboard = readWhileModuleLoads('/api/dashboard', { include_districts: false });
     insightsPromise = Promise.all([
       loadModule('./insights.js'),
       ensureStylesheet('/static/insights.css', 'waiting-for-home-insights-css'),
     ])
       .then(([{ mountInsights }]) => {
         root.replaceChildren();
-        insightsView = mountInsights(root, { api, openProfile: id => openProfile(id) });
+        insightsView = mountInsights(root, { api, openProfile: id => openProfile(id), initialDashboard });
         if (pendingMapShortcut) {
           pendingMapShortcut = false;
           insightsView.showMap();
@@ -468,7 +484,7 @@ async function loadHome() {
       heroPhoto.onerror = () => {
         heroPhoto.hidden = true;
       };
-      heroPhoto.src = hero.photo_url;
+      heroPhoto.src = previewPhotoUrl(hero.photo_url, 'thumb');
       heroCaption.textContent = hero.name;
       heroCaption.hidden = false;
       heroBtn.setAttribute('aria-label', `查看 ${hero.name} 的動物檔案`);
@@ -486,7 +502,8 @@ async function loadHome() {
       if (!storyPhoto.hidden) {
         storyPhoto.alt = `${story.name} 的機構照片`;
         storyPhoto.onerror = () => { storyPhoto.hidden = true; };
-        storyPhoto.src = story.photo_url;
+        storyPhoto.loading = 'lazy';
+        storyPhoto.src = previewPhotoUrl(story.photo_url, 'thumb');
       }
       const shortStatus = label => (label || '').replace(/^官網列為/, '');
       byId('story-name').textContent = [story.name, shortStatus(story.status_label)].filter(Boolean).join(' · ');
@@ -545,7 +562,7 @@ function createRecord(item, deletable) {
   open.setAttribute('aria-label', `查看 ${item.name} 的動物檔案`);
   const thumbnail = newText(photoUrl(item.photo_url) ? 'img' : 'span', '', 'saved-image');
   if (thumbnail.tagName === 'IMG') {
-    thumbnail.src = item.photo_url;
+    thumbnail.src = previewPhotoUrl(item.photo_url, 'thumb');
     thumbnail.alt = '';
     thumbnail.loading = 'lazy';
     thumbnail.referrerPolicy = 'no-referrer';
@@ -761,7 +778,7 @@ navigate();
 
 account.load().catch(() => {});
 
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !gatedSession) {
   const registerSw = () => navigator.serviceWorker.register('/sw.js').catch(() => {});
   if (document.readyState === 'complete') registerSw();
   else window.addEventListener('load', registerSw, { once: true });

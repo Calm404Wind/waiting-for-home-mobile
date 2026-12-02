@@ -1,6 +1,6 @@
-import { ASSET_VERSION, el as node, ensureStylesheet, makeButton } from './dom.js?v=29';
-import { ICONS } from './icons.js?v=29';
-import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=29';
+import { ASSET_VERSION, el as node, ensureStylesheet, makeButton, previewPhotoUrl } from './dom.js?v=30';
+import { ICONS } from './icons.js?v=30';
+import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=30';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const numberFormat = new Intl.NumberFormat('zh-HK');
@@ -115,12 +115,11 @@ function boundary(geometry) {
   }).join('') + 'Z')).join(' ');
 }
 
-function districtMap(data, points, onCentre) {
+function districtMap(points, onCentre) {
   const image = drawing('svg', {class:'mi-atlas', viewBox:'0 0 344 237', role:'group', 'aria-label':'香港領養中心地圖'});
+  const terrain = drawing('g', {'aria-hidden':'true'});
+  image.append(terrain);
   const markers = new Map();
-  for (const district of data.districts_geojson?.features || []) {
-    image.append(drawing('path', {d:boundary(district.geometry), class:'mi-terrain', 'fill-rule':'evenodd', 'aria-hidden':'true'}));
-  }
   const maximum = Math.max(1, ...points.map(point => point.count));
   for (const point of [...points].sort((first, second) => second.count - first.count)) {
     const [centre] = point.entries;
@@ -143,7 +142,7 @@ function districtMap(data, points, onCentre) {
     image.append(marker);
     markers.set(point.id, marker);
   }
-  return {image, markers};
+  return {image, markers, terrain};
 }
 
 function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
@@ -178,7 +177,8 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
   const canvas = node('div', 'mi-map-canvas');
   canvas.setAttribute('role', 'region');
   canvas.setAttribute('aria-label', '香港領養中心 Google Maps 互動地圖');
-  const atlas = districtMap(data, points, onCentre);
+  let atlas;
+  let terrainRequest;
   const loading = node('div', 'mi-map-canvas mi-map-loading', '正在載入街道地圖…');
   loading.setAttribute('role', 'status');
   stage.append(loading);
@@ -255,7 +255,7 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
 
   function syncMarkersSelection(id) {
     street?.updateSelection(id);
-    for (const [key, marker] of atlas.markers) {
+    for (const [key, marker] of atlas?.markers || []) {
       const active = key === id || shared.get(key)?.entries.some(entry => entry.id === id);
       marker.setAttribute('aria-pressed', String(Boolean(active)));
     }
@@ -287,26 +287,49 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
     notice.textContent = text;
     notice.hidden = !text;
   }
-  function useAtlas() {
-    if (destroyed) return;
-    street?.destroy();
-    street = null;
-    stage.replaceChildren(atlas.image);
-    if (boundarySource) boundarySource.hidden = false;
-    showNotice('街道圖暫時無法載入，現顯示行政區示意圖。');
+  function atlasNotice(message) {
+    showNotice(message);
     notice.append(button('mi-map-retry', '重試街道圖', () => {
       fallbackStarted = false;
       useStreetMap();
     }));
+  }
+  function useAtlas() {
+    if (destroyed) return;
+    street?.destroy();
+    street = null;
+    atlas ??= districtMap(points, onCentre);
+    stage.replaceChildren(atlas.image);
     syncMarkersSelection(selected);
+    if (boundarySource) boundarySource.hidden = false;
+    if (atlas.terrain.hasChildNodes()) {
+      atlasNotice('街道圖暫時無法載入，現顯示行政區示意圖。');
+      return;
+    }
+    atlasNotice('正在載入行政區邊界，可先點選中心。');
+    if (terrainRequest) return;
+    terrainRequest = api.get('/api/map-districts').then(geometry => {
+      if (destroyed) return;
+      if (!geometry?.features?.length) throw Error('Missing district boundaries');
+      for (const district of geometry.features) {
+        atlas.terrain.append(drawing('path', {d:boundary(district.geometry), class:'mi-terrain', 'fill-rule':'evenodd'}));
+      }
+      if (stage.contains(atlas.image)) atlasNotice('街道圖暫時無法載入，現顯示行政區示意圖。');
+    }).catch(() => {
+      if (destroyed || !stage.contains(atlas.image)) return;
+      atlasNotice('行政區邊界暫時無法載入，仍可點選中心。');
+      notice.append(button('mi-map-retry', '重試行政區邊界', useAtlas));
+    }).finally(() => { terrainRequest = null; });
   }
   async function useStreetMap() {
     if (destroyed || fallbackStarted) return;
     fallbackStarted = true;
     clearGoogle();
     try {
-      const { createStreetMap, ensureLeafletStyles } = await import(`./street-map.js?v=${ASSET_VERSION}`);
-      await ensureLeafletStyles();
+      const [{createStreetMap}] = await Promise.all([
+        import(`./street-map.js?v=${ASSET_VERSION}`),
+        ensureStylesheet('/static/vendor/leaflet/leaflet.css', 'waiting-for-home-leaflet-css'),
+      ]);
       if (destroyed) return;
       const streetCanvas = node('div', 'mi-map-canvas mi-street-canvas');
       streetCanvas.setAttribute('role', 'region');
@@ -554,7 +577,7 @@ function imageAsset(value, alt) {
     const url = new URL(value, window.location.href);
     if (!['http:', 'https:'].includes(url.protocol)) return null;
     const image = node('img');
-    image.src = url.href;
+    image.src = previewPhotoUrl(value, 'thumb') || url.href;
     image.alt = alt;
     image.loading = 'lazy';
     image.addEventListener('error', () => image.remove(), {once:true});
@@ -1389,7 +1412,7 @@ function listingSample(root, scope, openProfile, api, filters) {
   load();
 }
 
-export function mountInsights(root, {api, openProfile}) {
+export function mountInsights(root, {api, openProfile, initialDashboard}) {
   ensureStylesheet('/static/insights.css', 'waiting-for-home-insights-css').catch(() => {});
   const screen = node('section','mobile-insights');
   const header = node('header','mi-header');
@@ -1421,8 +1444,9 @@ export function mountInsights(root, {api, openProfile}) {
   screen.append(header,tabs,controls,content);
   root.replaceChildren(screen);
 
-  let current = 'map', species = '', organisation = '', centre = '', age = '', month = '', breed = '', request = 0, data, research;
+  let current = 'map', species = '', organisation = '', centre = '', age = '', month = '', breed = '', request = 0;
   let activeMap = null, activeMapKey = '';
+  const resources = new Map();
   const options = new Map();
   const speciesButtons = new Map();
   const researchTabs = new Set(['outliers','flow','guide']);
@@ -1451,11 +1475,9 @@ export function mountInsights(root, {api, openProfile}) {
 
   function showTab(id) {
     if (current === id) return;
-    const previous = current;
     current = id;
     updateButtons();
-    if (organisation && (previous === 'trend' || id === 'trend')) refresh();
-    else if (data) draw();
+    refresh();
   }
   for (const [id,label,short] of TAB_DEFS) {
     const tab = button('mi-tab',short,() => showTab(id));
@@ -1523,36 +1545,6 @@ export function mountInsights(root, {api, openProfile}) {
     return entry;
   }
 
-  function drawResearch() {
-    const key = species + '/' + organisation;
-    if (research?.key !== key) research = {key};
-    if (research.error) {
-      const error = node('div','mi-load','暫時無法讀取此圖表的查核資料。');
-      error.append(button('mi-filter','重試',() => { research = undefined; draw(); }));
-      chartPane.append(error);
-      return;
-    }
-    if (!research.payload) {
-      chartPane.append(buildInsightsSkeleton(false));
-      if (research.loading) return;
-      const slot = research;
-      slot.loading = true;
-      api.get('/api/research',{species,organisation_id:organisation}).then(payload => {
-        slot.payload = payload || {};
-      }).catch(() => {
-        slot.error = true;
-      }).finally(() => {
-        slot.loading = false;
-        if (research === slot && data && researchTabs.has(current)) draw();
-      });
-      return;
-    }
-    const waiting = research.payload.waiting || {}, flow = research.payload.flow || {};
-    if (current === 'outliers') chartPane.append(scatterChart(waiting, openProfile, api));
-    if (current === 'flow') chartPane.append(flowChart(flow,waiting,breed,value => { breed = value; },openProfile));
-    if (current === 'guide') chartPane.append(guidePanel(data,waiting,flow,openProfile));
-  }
-
   function clearActiveMap() {
     if (activeMap) {
       activeMap.destroy();
@@ -1562,15 +1554,16 @@ export function mountInsights(root, {api, openProfile}) {
     mapPane.replaceChildren();
   }
 
-  function draw() {
+  function draw(data, research) {
+    const metadata = data || research;
     orgSpace.replaceChildren(select('mi-select','按機構篩選',
-      [['','全部機構'],...(data.organisations || []).map(item => [item.id,item.name])],organisation,value => {
+      [['','全部機構'],...(metadata.organisations || []).map(item => [item.id,item.name])],organisation,value => {
         organisation = value;
         centre = ''; age = '';
         clearActiveMap();
         refresh();
       }));
-    snapshotMeta.textContent = data.release_date ? `快照 ${data.release_date}` : '';
+    snapshotMeta.textContent = metadata.release_date ? `快照 ${metadata.release_date}` : '';
     statusPane.hidden = true;
     statusPane.replaceChildren();
 
@@ -1626,8 +1619,11 @@ export function mountInsights(root, {api, openProfile}) {
     chartPane.hidden = false;
     chartPane.replaceChildren();
 
-    if (researchTabs.has(current)) {
-      drawResearch();
+    if (research) {
+      const waiting = research.waiting || {}, flow = research.flow || {};
+      if (current === 'outliers') chartPane.append(scatterChart(waiting, openProfile, api));
+      if (current === 'flow') chartPane.append(flowChart(flow,waiting,breed,value => { breed = value; },openProfile));
+      if (current === 'guide') chartPane.append(guidePanel(data,waiting,flow,openProfile));
       return;
     }
     if (current === 'trend') {
@@ -1652,23 +1648,41 @@ export function mountInsights(root, {api, openProfile}) {
     updateAgeSample();
   }
 
+  // Keep the current filter response for each of the two independent data sources.
+  function load(path, organisationId, extra) {
+    const key = `${species}/${organisationId}`;
+    const previous = resources.get(path);
+    if (previous?.key === key) return previous.pending;
+    const first = path === '/api/dashboard' && !species && !organisationId && initialDashboard;
+    if (first) initialDashboard = null;
+    const pending = (first || api.get(path, {species, organisation_id:organisationId, ...extra})).catch(error => {
+      if (resources.get(path)?.pending === pending) resources.delete(path);
+      throw error;
+    });
+    resources.set(path, {key, pending});
+    return pending;
+  }
+
   async function refresh() {
     const token = ++request;
     const filterKey = `${species}/${organisation}`;
     if (activeMapKey && activeMapKey !== filterKey) {
       clearActiveMap();
     }
-    data = null;
     content.setAttribute('aria-busy','true');
     mapPane.hidden = true;
     chartPane.hidden = true;
     statusPane.hidden = false;
     statusPane.replaceChildren(buildInsightsSkeleton(current === 'map' || current === 'age'));
     try {
-      const result = await api.get('/api/dashboard',{species,organisation_id:current === 'trend' ? '' : organisation});
+      const needsResearch = researchTabs.has(current);
+      const needsDashboard = !needsResearch || current === 'guide';
+      const [data, research] = await Promise.all([
+        needsDashboard ? load('/api/dashboard', current === 'trend' ? '' : organisation, {include_districts:false}) : null,
+        needsResearch ? load('/api/research', organisation, {include_filters:true}) : null,
+      ]);
       if (token !== request) return;
-      data = result;
-      draw();
+      draw(data, research);
     } catch {
       if (token !== request) return;
       const error = node('div','mi-load','暫時無法讀取領養資料。');
@@ -1682,6 +1696,6 @@ export function mountInsights(root, {api, openProfile}) {
   refresh();
   return {
     showMap() { showTab('map'); },
-    destroy() { request++; clearActiveMap(); research = undefined; },
+    destroy() { request++; clearActiveMap(); resources.clear(); },
   };
 }

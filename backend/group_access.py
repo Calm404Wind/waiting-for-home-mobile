@@ -141,6 +141,12 @@ class GroupAccess:
                 headers['X-Content-Type-Options'] = 'nosniff'
                 if authenticated:
                     headers['X-Group-Access'] = 'active'
+                    if (method in ('GET', 'HEAD') and message['status'] in (200, 304)
+                            and path.startswith('/static/') and path.endswith(('.js', '.css'))
+                            and request.query_params.get('v')):
+                        # StaticFiles handles validators after this gateway checks the session.
+                        headers['Cache-Control'] = 'private, no-cache'
+                        headers.add_vary_header('Cookie')
             await send(message)
 
         hosts = request.headers.getlist('host')
