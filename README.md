@@ -41,6 +41,26 @@ python -m pip install -r requirements-test.txt
 python -m unittest discover -s backend -t .
 ```
 
+## 小組固定測試網址（現有 Windows 主機）
+
+組員以瀏覽器開啟主機管理者提供的 HTTPS 網址，再用小組帳戶和密鑰登入。MongoDB 與照片由主機提供。srv.us 以主機專用 SSH 金鑰和轉送編號決定網址。保留同一把金鑰和編號 `1`，斷線重連或重啟電腦後仍使用同一網址。[srv.us 固定網址說明](https://docs.srv.us/#exposing-services)
+
+`tools/group_host/` 內的三個檔案用於維護現有 Windows 小組主機。該主機已安裝 Docker Desktop、Windows OpenSSH 和 curl，並以 Compose 專案 `waiting-home-ui-merge-qa` 運行主服務。管理者將這三個檔案複製到 `%LOCALAPPDATA%\WaitingForHome\stable-group\`。專用 SSH 私鑰和已核實的伺服器主機金鑰紀錄亦存放在這個私人目錄。群組登入沿用 `%LOCALAPPDATA%\WaitingForHome\group-key\config.json`。設定含帳戶名稱、用於核對密鑰的 scrypt 雜湊與 salt，以及工作階段簽名金鑰，由管理者在主機上保管。[登入設定格式](backend/group_access.py)
+
+主機開機後，先登入持有這些檔案的 Windows 帳戶，讓 Docker Desktop 及主服務啟動。現有登入排程 `WaitingForHome-StableGroupRelay` 會執行 `Run-StableRelay.ps1 -PublicHost <固定主機名>`，在確認受保護的閘道就緒後轉送 `127.0.0.1:8062`，之後會自動重連。電腦需要保持開機、連網及清醒。
+
+如已更新主服務映像，或需要手動恢復小組入口，可在這台已配置的主機執行以下 PowerShell 指令。第一步從本機上次運行的狀態取回網址。閘道會核對網址，沿用主服務的映像和照片目錄。
+
+```powershell
+$relayDir = Join-Path $env:LOCALAPPDATA 'WaitingForHome\stable-group'
+$relayOrigin = (Get-Content -Raw -LiteralPath (Join-Path $relayDir 'relay-status.json') | ConvertFrom-Json).origin
+& (Join-Path $relayDir 'Start-StableGroup.ps1') -Origin $relayOrigin
+Start-ScheduledTask -TaskName 'WaitingForHome-StableGroupRelay'
+Get-Content -Raw -LiteralPath (Join-Path $relayDir 'relay-status.json')
+```
+
+狀態為 `connected` 時，請用手機流動數據開啟該網址，登入後在「探索」打開一張動物照片。其他主機安裝時，須自行配置專用金鑰、登入設定及 Windows 登入排程。一般本機預覽可使用上面的 Docker Compose 步驟。
+
 ## 原始碼和資料
 
 | 位置 | 內容 |
