@@ -97,12 +97,11 @@
   margin-bottom: .58rem;
 }
 .swipe-filters {
-  display: flex;
-  gap: .12rem;
-  background: transparent;
-  padding: 0;
-  border-radius: 0;
-  border-bottom: 1px solid rgba(138, 102, 76, 0.18);
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: rgba(225, 207, 186, .28);
+  border-radius: 999px;
 }
 .swipe-chip {
   min-height: 38px;
@@ -121,9 +120,13 @@
   font-weight: 700 !important;
   transition: color 160ms ease, border-color 160ms ease;
 }
-.swipe-chip.is-icon {
-  min-width: 42px;
-  padding: .3rem .52rem;
+.swipe-filters .swipe-chip {
+  min-width: 44px;
+  min-height: 36px;
+  margin: 0;
+  border: 0;
+  border-radius: 999px;
+  gap: 5px;
 }
 .swipe-chip svg {
   width: 20px;
@@ -132,10 +135,9 @@
 }
 .swipe-chip:hover { color: var(--deck-ink); }
 .swipe-chip[aria-pressed='true'] {
-  background: transparent;
-  border-bottom-color: var(--app-cta-end);
+  background: var(--app-surface-solid);
   color: var(--app-accent);
-  box-shadow: none;
+  box-shadow: 0 1px 5px rgba(95, 65, 39, .13);
 }
 .swipe-progress {
   font-size: .8rem;
@@ -216,7 +218,7 @@
 
 .pet-photo {
   position: relative;
-  height: clamp(355px, 44svh, 405px);
+  height: clamp(288px, 38svh, 368px);
   background: linear-gradient(145deg, #f8e2c8 0%, #eab98f 100%);
   overflow: hidden;
 }
@@ -486,31 +488,76 @@
   background: rgba(66, 48, 38, .9);
 }
 
-.swipe-gesture-tip {
-  margin: .35rem 0 0 !important;
-  display: flex;
+.swipe-action-dock {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 20px;
   align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 0 .2rem;
+}
+.swipe-action-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  transition: transform 150ms ease, box-shadow 150ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.swipe-action-btn > svg { width: 26px; height: 26px; }
+.swipe-action-btn.is-skip {
+  justify-self: end;
+  width: 56px;
+  height: 56px;
+  background: #fffcf7;
+  color: #815e4a;
+  border: 1px solid #d7bda5;
+  box-shadow: 0 4px 11px rgba(90, 64, 43, .14);
+}
+.swipe-action-btn.is-save {
+  justify-self: start;
+  width: 58px;
+  height: 58px;
+  background: linear-gradient(145deg, #ea913e, #ca5926);
+  color: white;
+  border: 1px solid #cb672f;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .36), 0 4px 12px rgba(174, 82, 31, .29);
+}
+.swipe-action-btn.is-save.is-active {
+  background: linear-gradient(145deg, #d16e2b, #a9481c);
+}
+@media (hover: hover) {
+  .swipe-action-btn:hover { transform: translateY(-2px); }
+}
+.swipe-action-btn:active { transform: scale(.95); }
+.swipe-action-hint {
+  grid-column: 1 / -1;
   text-align: center;
-  font-size: .74rem;
-  font-weight: 600;
-  color: #8b7262;
-  letter-spacing: .01em;
+  font-size: .72rem;
+  color: var(--deck-muted);
   line-height: 1.35;
 }
-.swipe-gesture-tip button {
-  min-height: 36px;
-  border: 0;
-  border-radius: 8px;
-  padding: .25rem .3rem;
-  background: transparent;
-  color: #7d4427;
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: .2em;
-  cursor: pointer;
+.swipe-paw-trail {
+  position: absolute;
+  left: 50%;
+  top: 12%;
+  pointer-events: none;
+  z-index: 1;
+}
+.swipe-paw-burst {
+  position: absolute;
+  left: -6px;
+  top: -6px;
+  width: 12px;
+  height: 12px;
+  color: var(--app-cta-end);
+  pointer-events: none;
+  animation: swipe-paw-fan 550ms ease-out both;
+}
+.swipe-paw-burst svg { width: 100%; height: 100%; display: block; }
+@keyframes swipe-paw-fan {
+  0% { opacity: 0; transform: rotate(var(--paw-angle)) translateY(0) scale(.4); }
+  20% { opacity: 1; }
+  100% { opacity: 0; transform: rotate(var(--paw-angle)) translateY(-48px) scale(1.04); }
 }
 
 .swipe-area-wrap {
@@ -803,11 +850,46 @@
 .swipe-skel-deck { height: 460px; }
 .swipe-skel-grid-item { aspect-ratio: 0.78; border-radius: 20px; }
 
+@media (max-height: 900px) and (orientation: portrait) {
+  /* Use the available content height when controls expand, keeping the dock in view. */
+  #discover:has(.swipe-search:not([hidden]), .swipe-centre:not([hidden])) {
+    --deck-fit-height: 100%;
+    --deck-photo-basis: 156px;
+  }
+  #discover:has(.swipe-action-dock:not([hidden])),
+  #swipe-root:has(.swipe-action-dock:not([hidden])),
+  .swipe-screen:has(> .swipe-action-dock:not([hidden])) { height: var(--deck-fit-height, auto); }
+  .swipe-screen:has(> .swipe-action-dock:not([hidden])) { display: flex; flex-direction: column; }
+  .swipe-area-wrap:has(.swipe-stage),
+  .swipe-area-wrap > div:has(> .swipe-stage),
+  .swipe-stage,
+  .swipe-card { display: flex; flex-direction: column; flex: 1 0 auto; min-height: min-content; }
+  .swipe-screen > :not(.swipe-area-wrap), .pet-details { flex-shrink: 0; }
+  .pet-photo { height: auto; flex: 1 0 var(--deck-photo-basis, clamp(288px, 38svh, 368px)); }
+  .swipe-portrait { position: absolute; inset: 0; }
+}
+
+@media (max-height: 700px) and (orientation: portrait) {
+  #discover.module-screen { padding-block: 6px 8px; --deck-fit-height: 100%; --deck-photo-basis: 156px; }
+  .swipe-screen { padding-block: 0; }
+  .swipe-heading { margin-bottom: 2px; }
+  .swipe-centre { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; }
+  .swipe-centre select { grid-column: 2; grid-row: 1 / span 2; max-width: 37vw; }
+  .swipe-centre a { justify-self: start; padding-block: 4px; }
+  .swipe-filterbar { margin-bottom: 4px; }
+  .swipe-stage { margin-bottom: 2px; padding-bottom: 5px; }
+  .pet-details { padding-block: 6px 7px; gap: 2px; }
+  .swipe-action-dock { row-gap: 4px; }
+}
+
 @media (max-width: 350px) {
   .swipe-grid { gap: 8px; }
   .swipe-mode-btn { padding-inline: .4rem; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .swipe-action-btn { transition: none; }
+  .swipe-action-btn:hover, .swipe-action-btn:active { transform: none; }
+  .swipe-paw-burst { animation: none; opacity: 0; }
   .swipe-card[data-exit], .swipe-card[data-returning='true'], .swipe-grid-card { transition: none; }
   .swipe-skel-deck, .swipe-skel-grid-item { animation: none !important; background: var(--app-shimmer-static); }
 }

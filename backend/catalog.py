@@ -496,24 +496,29 @@ class Catalogue:
             return {**summary, 'districts_geojson': self.geography('districts.geojson')}
         return summary
 
+    def _hero_pet(self, release, species):
+        predicate = self.query_filter(release, species=species)
+        predicate['name'] = {'$type': 'string', '$nin': ['', '名稱未公佈']}
+        order = [('snapshot_date', -1), ('name', 1), ('_id', 1)]
+        with self.db.observations.find(predicate, OBS).sort(order) as cursor:
+            while batch := list(islice(cursor, 24)):
+                media = self.photo_map([row['_id'] for row in batch])
+                for row in batch:
+                    photos = media[row['_id']]
+                    name = row.get('name')
+                    if isinstance(name, str) and name.strip() not in ('', '名稱未公佈') and self.photos(photos, 1):
+                        return self.card(row, self.references([row]), photos)
+        return None
+
     def overview(self):
         def build(release):
             counts = {species: self.db.observations.count_documents(self.query_filter(release, species=species)) for species in SPECIES}
             overview = dict(release_date=release['catalogue_as_of'], counts=counts, total_listed=sum(counts.values()),
                             organisation_count=len(self.organisation_options(release)), centre_count=self.db.centres.count_documents({}),
-                            hero_waiting=None, featured=None)
-            # Archive-free installs can still explore the catalogue without a featured photo.
+                            hero_pets={'cat': None, 'dog': None}, hero_waiting=None, featured=None)
             if self.has_photo_archive():
-                predicate = self.query_filter(release)
-                predicate['name'] = {'$type': 'string', '$nin': ['', '名稱未公佈']}
-                order = [('snapshot_date', -1), ('species', -1), ('name', 1), ('_id', 1)]
-                with self.db.observations.find(predicate, OBS).sort(order) as cursor:
-                    while batch := list(islice(cursor, 24)):
-                        photos = self.photo_map([row['_id'] for row in batch])
-                        candidate = next((row for row in batch if self.photos(photos[row['_id']], 1)), None)
-                        if candidate:
-                            overview['hero_waiting'] = self.card(candidate, self.references([candidate]), photos[candidate['_id']])
-                            break
+                pets = {species: self._hero_pet(release, species) for species in SPECIES}
+                overview.update(hero_pets=pets, hero_waiting=pets['dog'] or pets['cat'])
             case = self.detail(HERO_LISTING)
             if case:
                 overview['featured'] = {key: case[key] for key in ('id', 'name', 'species', 'photo_url', 'organisation', 'status_label', 'snapshot_date')}

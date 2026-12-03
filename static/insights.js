@@ -1,6 +1,6 @@
-import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, makeButton, previewPhotoUrl } from './dom.js?v=34';
-import { ICONS } from './icons.js?v=34';
-import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=34';
+import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, makeButton, previewPhotoUrl } from './dom.js?v=35';
+import { ICONS } from './icons.js?v=35';
+import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=35';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const numberFormat = new Intl.NumberFormat('zh-HK');

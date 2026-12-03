@@ -1,6 +1,7 @@
-import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=34';
-import { createAccount } from './account.js?v=34';
-import { mountArticles, openGuide } from './learn.js?v=34';
+import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=35';
+import { createAccount } from './account.js?v=35';
+import { ICONS } from './icons.js?v=35';
+import { mountArticles, openGuide } from './learn.js?v=35';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
@@ -533,6 +534,30 @@ function ensureInsights(showMap = false) {
   return insightsPromise;
 }
 
+function showHeroPets(overview = {}) {
+  const legacy = overview.hero_waiting;
+  for (const [species, label] of [['cat', '貓咪'], ['dog', '狗狗']]) {
+    const pet = overview.hero_pets?.[species] ?? (legacy?.species === species ? legacy : null);
+    const button = byId(`hero-${species}-btn`);
+    const image = button.querySelector('img');
+    const source = previewPhotoUrl(pet?.photo_url, 'thumb');
+    const hasProfile = validId(pet?.id);
+    const name = pet?.name || label;
+    button.querySelector('.hero-pet-name').textContent = name;
+    button.setAttribute('aria-label', hasProfile ? `查看${label} ${name} 的動物檔案` : `探索待領養${label}`);
+    button.onclick = hasProfile ? () => openProfile(pet.id) : () => goTo('discover');
+    image.hidden = true;
+    if (source) {
+      image.onload = () => { image.hidden = false; };
+      image.onerror = () => { image.hidden = true; };
+      image.src = source;
+    } else {
+      image.removeAttribute('src');
+    }
+    if (hasProfile) prefetchAnimal(pet.id);
+  }
+}
+
 async function loadHome() {
   const feedback = byId('home-status');
   const totalsSection = byId('home-totals');
@@ -544,6 +569,7 @@ async function loadHome() {
   storySection.hidden = false;
   storySection.dataset.loading = 'true';
   storySection.setAttribute('aria-busy', 'true');
+  showHeroPets();
 
   try {
     const overviewRequest = api.get('/api/overview', { include_swipe_start: true });
@@ -574,28 +600,7 @@ async function loadHome() {
     delete totalsSection.dataset.loading;
     totalsSection.removeAttribute('aria-busy');
 
-    const hero = overview.hero_waiting;
-    const heroPhoto = byId('hero-photo');
-    const heroBtn = byId('hero-photo-btn');
-    const heroCaption = byId('hero-photo-caption');
-    if (hero && photoUrl(hero.photo_url)) {
-      heroPhoto.alt = `等待領養的 ${hero.name}`;
-      heroPhoto.onload = () => {
-        heroPhoto.hidden = false;
-      };
-      heroPhoto.onerror = () => {
-        heroPhoto.hidden = true;
-      };
-      heroPhoto.src = previewPhotoUrl(hero.photo_url, 'thumb');
-      heroCaption.textContent = hero.name;
-      heroCaption.hidden = false;
-      heroBtn.setAttribute('aria-label', `查看 ${hero.name} 的動物檔案`);
-      heroBtn.onclick = () => openProfile(hero.id);
-      prefetchAnimal(hero.id);
-    } else {
-      heroBtn.setAttribute('aria-label', '探索待領養動物');
-      heroBtn.onclick = () => goTo('discover');
-    }
+    showHeroPets(overview);
 
     const story = overview.featured;
     if (story && validId(story.id)) {
@@ -882,6 +887,9 @@ window.addEventListener('pageshow', event => {
   if (event.persisted && gatedSession) location.reload();
 });
 account.view(byId('account-root'), byId('account-footer'));
+for (const slot of document.querySelectorAll('[data-hero-icon]')) {
+  slot.innerHTML = ICONS[slot.dataset.heroIcon];
+}
 mountArticles(byId('home-articles'));
 updatePhoneClock();
 setInterval(updatePhoneClock, 30000);

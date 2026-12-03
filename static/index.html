@@ -13,12 +13,12 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="/static/icon-192.png">
-  <link rel="stylesheet" href="/static/app.css?v=34">
-  <link rel="modulepreload" href="/static/dom.js?v=34">
-  <link rel="modulepreload" href="/static/account.js?v=34">
-  <link rel="modulepreload" href="/static/icons.js?v=34">
-  <link rel="modulepreload" href="/static/learn.js?v=34">
-  <script type="module" src="/static/mobile.js?v=34"></script>
+  <link rel="stylesheet" href="/static/app.css?v=35">
+  <link rel="modulepreload" href="/static/dom.js?v=35">
+  <link rel="modulepreload" href="/static/account.js?v=35">
+  <link rel="modulepreload" href="/static/icons.js?v=35">
+  <link rel="modulepreload" href="/static/learn.js?v=35">
+  <script type="module" src="/static/mobile.js?v=35"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" media="print" onload="this.onload=null;this.media='all'" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&amp;display=swap">
@@ -99,29 +99,34 @@
           <div class="hero-card">
             <div class="hero-top">
               <div class="hero-copy">
+                <span class="hero-brand-badge"><span data-hero-icon="brandLogo" aria-hidden="true"></span>香港貓狗領養名錄</span>
                 <h1 id="home-heading">在香港，<br>牠們正在<em>等待你</em></h1>
-                <p class="hero-lead">全港公開領養名錄 · 以領養代替購買</p>
+                <p class="hero-lead">以領養代替購買</p>
               </div>
-              <button type="button" id="hero-photo-btn" class="hero-photo" aria-label="查看待領養動物檔案">
-                <div class="hero-photo-fallback" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="currentColor">
-                    <ellipse cx="12" cy="15.3" rx="5.2" ry="4.3"></ellipse>
-                    <ellipse cx="5.5" cy="10" rx="2.1" ry="2.7"></ellipse>
-                    <ellipse cx="18.5" cy="10" rx="2.1" ry="2.7"></ellipse>
-                    <ellipse cx="9.2" cy="5.7" rx="2" ry="2.6"></ellipse>
-                    <ellipse cx="14.8" cy="5.7" rx="2" ry="2.6"></ellipse>
+              <div class="hero-pets-pair">
+                <button type="button" id="hero-cat-btn" class="hero-photo is-cat" aria-label="探索待領養貓咪">
+                  <svg class="hero-photo-fallback" viewBox="0 0 48 52" fill="currentColor" aria-hidden="true">
+                    <path d="M17 24c-3-3-5-6-4-10l1-9 7 5c3-1 6-1 9 0l7-6 1 10c2 5 0 10-4 13l1 12c0 3 1 5 4 7 1 1 0 3-2 3H16c-8 0-13-4-13-11 0-4 2-8 5-10 2-1 4 1 2 3-4 4-5 9-1 12 1 1 3 2 5 2-2-7-1-14 3-21Z"/>
                   </svg>
-                </div>
-                <img id="hero-photo" alt="" referrerpolicy="no-referrer" hidden>
-                <span id="hero-photo-caption" class="hero-photo-caption" hidden></span>
-              </button>
+                  <img alt="" referrerpolicy="no-referrer" hidden>
+                  <span class="hero-photo-caption"><span data-hero-icon="cat" aria-hidden="true"></span><span class="hero-pet-name">貓咪</span></span>
+                </button>
+                <button type="button" id="hero-dog-btn" class="hero-photo is-dog" aria-label="探索待領養狗狗">
+                  <svg class="hero-photo-fallback" viewBox="0 0 48 52" fill="currentColor" aria-hidden="true">
+                    <path d="M4 13c1-2 3-1 5-1l5 1c2-5 6-8 11-8 7 0 12 5 12 12 0 4-1 7-1 9 1 5 6 8 6 15 0 1 0 2-1 3 3-1 4-4 5-7 2 5 0 12-7 12H22c-1-2 1-4 4-5l-3-9-3 14H9c0-3 3-4 5-5l4-19c-2-2-3-4-4-6-4 0-8-2-10-4Z"/>
+                    <path d="M28 10c1 5-5 9-3 14 1 2 4 2 6 0" fill="none" stroke="var(--app-paper-soft)" stroke-width="1.3" stroke-linecap="round"/>
+                  </svg>
+                  <img alt="" referrerpolicy="no-referrer" hidden>
+                  <span class="hero-photo-caption"><span data-hero-icon="dog" aria-hidden="true"></span><span class="hero-pet-name">狗狗</span></span>
+                </button>
+              </div>
             </div>
 
             <a href="#discover" class="explore-button">
               <span>開始探索</span>
               <span class="explore-arrow" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M5 12h14m-5-5 5 5-5 5"></path>
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <ellipse cx="12" cy="15.3" rx="5.2" ry="4.3"/><ellipse cx="5.5" cy="10" rx="2.1" ry="2.7"/><ellipse cx="18.5" cy="10" rx="2.1" ry="2.7"/><ellipse cx="9.2" cy="5.7" rx="2" ry="2.6"/><ellipse cx="14.8" cy="5.7" rx="2" ry="2.6"/>
                 </svg>
               </span>
             </a>
@@ -190,7 +195,11 @@
               <a href="#insights?tab=map" class="overview-org-link">
                 <span class="overview-org-rel">
                   <span><strong id="orgs-count">—</strong> 間救援機構</span>
-                  <span class="overview-rel-arrow" aria-hidden="true">→</span>
+                  <span class="overview-rel-arrow" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <ellipse cx="12" cy="15.3" rx="5.2" ry="4.3"/><ellipse cx="5.5" cy="10" rx="2.1" ry="2.7"/><ellipse cx="18.5" cy="10" rx="2.1" ry="2.7"/><ellipse cx="9.2" cy="5.7" rx="2" ry="2.6"/><ellipse cx="14.8" cy="5.7" rx="2" ry="2.6"/>
+                    </svg>
+                  </span>
                   <span>已收錄 <strong id="centres-count">—</strong> 處實體中心</span>
                 </span>
                 <span class="overview-org-chevron" aria-hidden="true">›</span>

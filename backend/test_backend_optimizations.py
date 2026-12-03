@@ -230,6 +230,59 @@ class BackendOptimizationsTest(unittest.TestCase):
     def tearDown(self):
         self.tmpdir.cleanup()
 
+    def test_overview_hero_pets_refresh_when_archive_appears(self):
+        with patch('backend.catalog.monotonic', return_value=100) as clock:
+            empty = self.catalogue.overview()
+            self.assertEqual(empty['hero_pets'], {'cat': None, 'dog': None})
+            self.assertIsNone(empty['hero_waiting'])
+            calls = self.fake_db.observations.find_calls
+            self.assertEqual(self.catalogue.overview(), empty)
+            self.assertEqual(self.fake_db.observations.find_calls, calls)
+
+            photo = self.archive_root / self.fake_db.media.docs[0]['archive_relative_path']
+            photo.parent.mkdir(parents=True)
+            Image.new('RGB', (8, 8)).save(photo)
+            clock.return_value += 60
+            refreshed = self.catalogue.overview()
+            self.assertEqual(refreshed['hero_pets']['cat']['id'], HERO_LISTING)
+            self.assertIsNone(refreshed['hero_pets']['dog'])
+            self.assertEqual(refreshed['hero_waiting'], refreshed['hero_pets']['cat'])
+            self.assertEqual(empty['hero_pets'], {'cat': None, 'dog': None})
+
+    def test_overview_selects_and_caches_named_listed_cat_and_dog_with_local_photos(self):
+        cat_media = self.fake_db.media.docs[0]
+        cat_photo = self.archive_root / cat_media['archive_relative_path']
+        cat_photo.parent.mkdir(parents=True)
+        Image.new('RGB', (8, 8)).save(cat_photo)
+        dog_photo = cat_photo.with_name('bobo.jpg')
+        Image.new('RGB', (8, 8)).save(dog_photo)
+        self.fake_db.media.insert_one(dict(_id='dog_photo', observation_id='obs_senior', photo_order=0,
+                                           archive_relative_path=dog_photo.relative_to(self.archive_root).as_posix()))
+
+        dog = self.fake_db.observations.docs[2]
+        for i in range(24):
+            self.fake_db.observations.insert_one(dict(dog, _id=f'no_photo_{i}', name=f'A{i}'))
+        self.fake_db.media.insert_one(dict(_id='missing', observation_id='no_photo_0',
+                                           archive_relative_path='hk_shelter_catalog_2026-11-23/photos/missing.jpg'))
+        for i, excluded in enumerate([{'name': ''}, {'name': '名稱未公佈'}, {'name': '  '},
+                                      {'adoption_status': 'adopted'}, {'visibility': 'absent'}, {'run_id': 'old_run'}]):
+            row = dict(dog, _id=f'excluded_{i}', name='A')
+            row.update(excluded)
+            self.fake_db.observations.insert_one(row)
+            self.fake_db.media.insert_one(dict(cat_media, _id=f'excluded_photo_{i}', observation_id=row['_id']))
+
+        # An earlier observation in the selected run follows newer records regardless of name.
+        dog['snapshot_date'] = '2026-11-22'
+        result = self.catalogue.overview()
+        pets = result['hero_pets']
+        self.assertEqual(set(pets), {'cat', 'dog'})
+        self.assertEqual((pets['cat']['id'], pets['cat']['photo_url']), (HERO_LISTING, '/media/media_hero_1'))
+        self.assertEqual((pets['dog']['id'], pets['dog']['photo_url']), ('listing_spca_senior', '/media/dog_photo'))
+        self.assertEqual(result['hero_waiting'], pets['dog'])
+        calls = (self.fake_db.observations.find_calls, self.fake_db.media.find_calls)
+        self.assertEqual(self.catalogue.overview(), result)
+        self.assertEqual((self.fake_db.observations.find_calls, self.fake_db.media.find_calls), calls)
+
     def test_snapshot_memoization_and_release_invalidation(self):
         first_overview = self.catalogue.overview()
         obs_calls_after_first = self.fake_db.observations.count_calls

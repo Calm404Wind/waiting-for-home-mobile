@@ -1,7 +1,7 @@
-import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=34';
-import { ICONS } from './icons.js?v=34';
+import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=35';
+import { ICONS } from './icons.js?v=35';
 
-const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗'], ['other', '其他']];
+const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗']];
 const number = new Intl.NumberFormat('zh-HK');
 
 function button(label, className, onClick) {
@@ -45,12 +45,13 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   undoToast.append(undoText, undoBtn);
   areaWrap.append(area, undoToast);
 
-  const gestureTip = el('div', 'swipe-gesture-tip');
-  gestureTip.setAttribute('role', 'group');
-  gestureTip.setAttribute('aria-label', '卡片操作');
-  const skipButton = button('← 左滑略過', '', () => move('left', area.querySelector('.swipe-card')));
-  const saveButton = button('右滑收藏 →', '', () => move('right', area.querySelector('.swipe-card')));
-  gestureTip.append(skipButton, '·', saveButton, '·', el('span', '', '點卡片看檔案'));
+  const actionDock = el('div', 'swipe-action-dock');
+  actionDock.setAttribute('role', 'group');
+  actionDock.setAttribute('aria-label', '卡片操作');
+  actionDock.hidden = true;
+  const skipButton = iconPill(ICONS.close, '', 'swipe-action-btn is-skip', () => move('left', area.querySelector('.swipe-card')));
+  const saveButton = iconPill(ICONS.paw, '', 'swipe-action-btn is-save', () => move('right', area.querySelector('.swipe-card')));
+  actionDock.append(skipButton, saveButton, el('p', 'swipe-action-hint', '左右滑動卡片 · 點擊相片查看完整檔案'));
   const announced = el('div', 'swipe-visually-hidden');
 
   announced.setAttribute('aria-live', 'polite');
@@ -102,7 +103,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   heading.append(titleBlock, headingActions);
 
   filterBar.append(filters, progress);
-  scope.append(heading, centreBar, searchLabel, filterBar, pageIssue, areaWrap, gestureTip, announced);
+  scope.append(heading, centreBar, searchLabel, filterBar, pageIssue, areaWrap, actionDock, announced);
   root.replaceChildren(scope);
 
   let species = '', query = '', currentPage = 0, total = 0, nextIndex = 0;
@@ -221,7 +222,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       cover.classList.toggle('swipe-image-ready', entry.state === 'ready');
       if (entry.state === 'error' && !photoBox.querySelector('.swipe-photo-retry')) {
         const failure = el('span', 'swipe-cover-label', '相片暫時未能載入');
-        cover.querySelector('.wfh-pet-loader').replaceWith(failure);
+        cover.querySelector('.wfh-pet-loader')?.replaceWith(failure);
         const retry = button('重試相片', 'swipe-photo-retry', () => {
           forgetCover(current, entry);
           retry.remove();
@@ -307,18 +308,14 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
 
   const chips = new Map();
   for (const [value, label] of SPECIES) {
-    const isSpeciesIcon = value === 'cat' || value === 'dog';
-    const chip = button(isSpeciesIcon ? '' : label, isSpeciesIcon ? 'swipe-chip is-icon' : 'swipe-chip', () => {
+    const chip = iconPill(ICONS[value || 'doublePaw'], value ? '' : label, value ? 'swipe-chip is-icon' : 'swipe-chip', () => {
       if (species === value) return;
       species = value;
       chips.forEach((c, choice) => c.setAttribute('aria-pressed', String(choice === value)));
       start(true);
     });
-    if (isSpeciesIcon) {
-      chip.innerHTML = ICONS[value];
-      chip.setAttribute('aria-label', label);
-      chip.title = label;
-    }
+    chip.setAttribute('aria-label', label);
+    chip.title = label;
     chip.setAttribute('aria-pressed', String(value === species));
     chips.set(value, chip);
     filters.append(chip);
@@ -398,8 +395,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     hideUndoToast();
     animating = false;
     error = null;
-    if (species === 'other') render();
-    else load();
+    load();
   }
 
   async function load(background = false) {
@@ -480,8 +476,23 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     }
   }
 
+  function showSavePaws() {
+    const burst = el('span', 'swipe-paw-trail');
+    burst.setAttribute('aria-hidden', 'true');
+    for (const angle of [-65, -39, -13, 13, 39, 65]) {
+      const paw = el('span', 'swipe-paw-burst');
+      paw.style.setProperty('--paw-angle', angle + 'deg');
+      paw.innerHTML = ICONS.paw;
+      burst.append(paw);
+    }
+    saveButton.append(burst);
+    // A hidden dock can cancel CSS animation events when the final card leaves.
+    setTimeout(() => burst.remove(), 550);
+  }
+
   function depart(direction, item, card) {
     animating = true;
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const departedIndex = nextIndex;
     if (shownId === item.id && deckIsVisible()) {
       dwellMs = recent(dwellMs, performance.now() - shownAt);
@@ -493,6 +504,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       skippedStack.push({ index: departedIndex, item });
     } else {
       hideUndoToast();
+      if (!reducedMotion && deckIsVisible()) showSavePaws();
     }
     card.dataset.exit = direction;
     card.style.transform = `translateX(${direction === 'right' ? '110%' : '-110%'}) rotate(${direction === 'right' ? 14 : -14}deg)`;
@@ -504,7 +516,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       if (nextIndex === items.length && nextIndex < total && !busy) load();
       else render();
       if (direction === 'left') showUndoToast(item);
-    }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220);
+    }, reducedMotion ? 0 : 220);
   }
 
   function returnCard(card) {
@@ -515,8 +527,10 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   }
 
   function syncSavedBadge(item, card) {
+    const saved = isSaved(item.id);
+    saveButton.classList.toggle('is-active', saved);
     const badge = card?.querySelector('.pet-saved-tag');
-    if (badge) badge.hidden = !isSaved(item.id);
+    if (badge) badge.hidden = !saved;
   }
 
   async function changeSaved(item, card) {
@@ -575,7 +589,6 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     const photoBox = el('div', 'pet-photo');
     const savedTag = el('span', 'pet-saved-tag');
     savedTag.innerHTML = `${ICONS.bookmark}<span>已收藏</span>`;
-    savedTag.hidden = !isSaved(item.id);
     photoBox.append(savedTag);
     const cover = el('div', 'swipe-cover');
     const photo = previewPhotoUrl(item.photo_url, 'swipe');
@@ -649,6 +662,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     reaction.setAttribute('aria-hidden', 'true');
 
     card.append(photoBox, details, hit, reaction);
+    syncSavedBadge(item, card);
 
     const stack = el('div', 'swipe-stack');
     stack.setAttribute('aria-hidden', 'true');
@@ -803,7 +817,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   }
 
   function renderGrid() {
-    gestureTip.hidden = true;
+    actionDock.hidden = true;
     progress.textContent = items.length ? `已顯示 ${number.format(items.length)} / ${number.format(total)} 則` : '';
     progress.hidden = !progress.textContent;
 
@@ -869,7 +883,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       ? `${number.format(nextIndex + 1)} / ${number.format(total)}`
       : '';
     progress.hidden = !progress.textContent;
-    gestureTip.hidden = !item;
+    actionDock.hidden = !item;
     if (item) {
       skipButton.setAttribute('aria-label', `略過 ${item.name}`);
       saveButton.setAttribute('aria-label', `收藏並看下一則，${item.name}`);
@@ -896,9 +910,6 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       empty.append(el('h2', '', '未能載入檔案'), el('p', '', error), button('重試', 'swipe-chip', () => load()));
     } else if (total) {
       empty.append(el('h2', '', '已瀏覽這批檔案'), button('重新瀏覽', 'swipe-chip', () => start()));
-    } else if (species === 'other') {
-      empty.append(el('h2', '', '這個類別暫無領養檔案'), el('p', '', '目前名錄收錄貓咪和狗狗。'),
-        button('查看全部', 'swipe-chip', () => chips.get('').click()));
     } else {
       empty.append(el('h2', '', '找不到符合條件的檔案'), el('p', '', '可調整篩選或搜尋其他名字、機構或地區。'));
       if (query) empty.append(button('清除搜尋', 'swipe-chip', () => {
