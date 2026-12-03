@@ -1,5 +1,5 @@
-import { ASSET_VERSION, el as makeElement, ensureStylesheet } from './dom.js?v=37';
-import { ICONS } from './icons.js?v=37';
+import { ASSET_VERSION, el as makeElement, ensureStylesheet } from './dom.js?v=38.1';
+import { ICONS } from './icons.js?v=38.1';
 
 let qrModulePromise = null;
 function loadQrCode() {
@@ -17,10 +17,10 @@ function loadQrCode() {
 const SPECIES = { cat: '貓咪', dog: '狗狗', other: '其他動物' };
 const HISTORY_KEY = 'waitingForHomePetAction';
 const PREPARATION = [
-  '了解養寵長期開支（含高齡牙科與突發獸醫費），承諾不因經濟原因棄養',
-  '已妥善規劃外遊、出差或離家期間的照護安排，不讓動物長期獨處',
-  '能包容掉毛、抓磨家具與作息改變（如調整地毯、皮梳化或易碎擺設）',
-  '已按機構要求備妥穩固窗網／居家防護，並獲同住家人及業主同意',
+  '已預留長期糧食、高齡牙科與突發醫療費',
+  '已妥善安排外遊、出差期間的每日照護',
+  '能包容掉毛抓咬，並調整地毯或易碎擺設',
+  '已裝妥穩固窗網防護，並獲家人及業主同意',
 ];
 
 let activeSheet;

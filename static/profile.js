@@ -1,6 +1,6 @@
-import { el as element, ensureStylesheet, previewPhotoUrl } from './dom.js?v=37';
-import { ICONS } from './icons.js?v=37';
-import { elapsedSummary } from './wait-labels.js?v=37';
+import { el as element, ensureStylesheet, previewPhotoUrl } from './dom.js?v=38.1';
+import { ICONS } from './icons.js?v=38.1';
+import { elapsedSummary } from './wait-labels.js?v=38.1';
 
 
 const SPECIES = { cat: '貓', dog: '狗' };
@@ -63,10 +63,10 @@ function gallery(item, name) {
     const key = photo.sha256 || url;
     if (!url || seen.has(key)) continue;
     seen.add(key);
-    images.push({ url, source: photo.source_url });
+    images.push(url);
   }
   const cover = sourceUrl(item.photo_url, true);
-  if (!images.length && cover) images.push({ url:cover });
+  if (!images.length && cover) images.push(cover);
   if (!images.length) {
     area.append(element('p', 'as-photo-empty', '這則檔案暫無可顯示的照片'));
     return area;
@@ -75,7 +75,7 @@ function gallery(item, name) {
   const strip = element('div', 'as-photo-strip');
   strip.tabIndex = images.length > 1 ? 0 : -1;
   strip.setAttribute('aria-label', '照片輪播');
-  for (const [index, photo] of images.entries()) {
+  for (const [index, url] of images.entries()) {
     const slide = element('figure', 'as-photo-slide');
     const placeholder = element('span', '', '照片暫不可讀');
     placeholder.hidden = true;
@@ -84,32 +84,27 @@ function gallery(item, name) {
     picture.draggable = false;
     picture.loading = index ? 'lazy' : 'eager';
     picture.addEventListener('error', () => { picture.hidden = true; placeholder.hidden = false; });
-    picture.src = previewPhotoUrl(photo.url) || photo.url;
+    picture.src = previewPhotoUrl(url) || url;
     slide.append(placeholder, picture);
     strip.append(slide);
   }
+  area.append(strip);
+  if (images.length === 1) return area;
   const footer = element('div', 'as-gallery-footer');
-  const controls = element('div', 'as-gallery-controls');
-  const original = element('span', 'as-gallery-links');
   const indexLabel = element('span');
   indexLabel.setAttribute('aria-live', 'polite');
   let current = 0;
   let frame = 0;
   const previous = button('as-icon as-back', '上一張照片', () => go(current - 1));
   const next = button('as-icon as-forward', '下一張照片', () => go(current + 1));
-  if (images.length > 1) controls.append(previous, indexLabel, next);
-  else controls.append(element('span', '', '機構照片'));
-  footer.append(controls, original);
-  area.append(strip, footer);
+  footer.append(previous, indexLabel, next);
+  area.append(footer);
 
   function show(index) {
     current = index;
     indexLabel.textContent = `${current + 1} / ${images.length}`;
     previous.disabled = current === 0;
     next.disabled = current === images.length - 1;
-    original.replaceChildren();
-    appendSource(original, '查看原圖 ↗', images[current].url);
-    appendSource(original, '照片來源 ↗', images[current].source);
   }
   function go(index) {
     if (index < 0 || index >= images.length) return;
@@ -140,19 +135,16 @@ function state(label, status) {
 }
 
 function timeline(item) {
-  const section = element('section', 'as-card');
-  section.append(element('h3', '', '官網狀態紀錄'));
+  const section = element('details', 'as-card as-timeline-details');
+  const records = item.history || [];
+  section.append(element('summary', 'as-timeline-summary', `官網觀察紀錄（${records.length} 筆）`));
   if (item.adopted_date_label) {
     section.append(element('p', 'as-note', `機構記錄的領養日期 ${item.adopted_date_label}`));
   } else if (item.status === 'adopted') {
     section.append(element('p', 'as-note', '官網已列為已領養。實際領養日期未公佈。'));
   }
-  if (!item.history?.length) {
-    section.append(element('p', 'as-note', '這則檔案暫無可核對的觀察紀錄。'));
-    return section;
-  }
   const list = element('ol', 'as-history-list');
-  for (const observation of item.history) {
+  for (const observation of records) {
     const row = element('li', 'as-observation');
     const header = element('div', 'as-observation-heading');
     const observedAt = element('time', '', observation.date_label || observation.date || '觀察日期未標示');
@@ -179,7 +171,7 @@ function timeline(item) {
     }
     list.append(row);
   }
-  section.append(list);
+  section.append(records.length ? list : element('p', 'as-note', '這則檔案暫無可核對的觀察紀錄。'));
   if (item.identity_note) section.append(element('p', 'as-note', item.identity_note));
   return section;
 }
@@ -231,13 +223,8 @@ function view(body, footer, item, onApply, fetchCurrentStory) {
   if (item.description) {
     storyBody.append(element('p', 'as-description', item.description));
   }
-  const storyStatus = element(
-    'p',
-    'as-story-status',
-    item.source_url ? '正在讀取機構介紹…' : '',
-  );
+  const storyStatus = element('p', 'as-story-status', '正在讀取機構介紹…');
   storyStatus.setAttribute('role', 'status');
-  if (!storyStatus.textContent) storyStatus.hidden = true;
   const refreshStory = button('as-prepare', '讀取最新官網介紹', async () => {
     refreshStory.disabled = true;
     storyStatus.hidden = false;
@@ -257,20 +244,33 @@ function view(body, footer, item, onApply, fetchCurrentStory) {
   about.append(traitsHost, storyBody, storyStatus, refreshStory);
 
   const originalStory = element('div', 'as-links');
-  appendSource(originalStory, '閱讀機構原文 ↗', item.source_url);
-  if (originalStory.childElementCount) about.append(originalStory);
   const sourceFoot = element('div', 'as-source-foot');
-  const urls = element('div', 'as-links');
-  appendSource(urls, '機構原始檔案 ↗', item.source_url);
-  if (item.centre_evidence_url !== item.source_url) appendSource(urls, '位置來源 ↗', item.centre_evidence_url);
-  if (item.contact_url !== item.source_url) appendSource(urls, '聯絡機構 ↗', item.contact_url);
+  let mainSourceUrl;
+  function updateSources(storyUrl) {
+    const primary = sourceUrl(storyUrl) || sourceUrl(item.source_url);
+    if (primary === mainSourceUrl) return;
+    mainSourceUrl = primary;
+    originalStory.replaceChildren();
+    if (primary) {
+      appendSource(originalStory, '查看官網原帖 ↗', primary);
+      about.append(originalStory);
+    } else originalStory.remove();
+    const additional = element('div', 'as-links');
+    const centre = sourceUrl(item.centre_evidence_url);
+    const contact = sourceUrl(item.contact_url);
+    if (centre && centre !== primary) {
+      appendSource(additional, centre === contact ? '位置與聯絡 ↗' : '位置來源 ↗', centre);
+    }
+    if (contact && contact !== primary && contact !== centre) appendSource(additional, '聯絡機構 ↗', contact);
+    if (additional.childElementCount) {
+      sourceFoot.replaceChildren(element('span', '', '資料出處'), additional);
+      body.append(sourceFoot);
+    } else sourceFoot.remove();
+  }
   const listed = ['listed', 'foster_option'].includes(item.status);
   const official = sourceUrl(item.official_action_url) || sourceUrl(item.source_url);
   body.replaceChildren(gallery(item, name), summary, about, timeline(item));
-  if (urls.childElementCount) {
-    sourceFoot.append(element('span', '', '資料出處'), urls);
-    body.append(sourceFoot);
-  }
+  updateSources(item.source_url);
   if (listed && official) {
     const label = item.status === 'foster_option' ? '向中心查詢領養或暫養' : '向中心查詢';
     const cta = onApply
@@ -298,29 +298,22 @@ function view(body, footer, item, onApply, fetchCurrentStory) {
         traitsHost.append(list);
       }
 
-      if (sourceUrl(story?.source_url) && story.source_url !== item.source_url) {
-        originalStory.replaceChildren();
-        appendSource(originalStory, '閱讀機構原文 ↗', story.source_url);
-        if (!originalStory.isConnected) about.append(originalStory);
-      }
+      updateSources(story?.source_url);
       const paragraphs = Array.isArray(story?.paragraphs)
         ? story.paragraphs
         : (item.description ? [item.description] : []);
       storyBody.replaceChildren();
-      if (paragraphs.length) {
-        for (const text of paragraphs) {
-          storyBody.append(element('p', 'as-description', text));
-        }
-        const archiveDate = story?.snapshot_date ? `（${story.snapshot_date} 快照）` : '';
-        storyStatus.textContent = story?.source === 'live'
-          ? '文字來自機構目前公開的網頁。'
-          : `文字來自已收錄的機構資料${archiveDate}。`;
-        storyStatus.hidden = false;
-      } else {
-        storyStatus.hidden = false;
-        storyStatus.textContent = '已收錄的資料未附文字介紹。';
+      for (const text of paragraphs) storyBody.append(element('p', 'as-description', text));
+      let message = '';
+      if (story?.live_unavailable) {
+        message = paragraphs.length ? '暫時未能取得官網更新，現顯示本期存檔。' : '暫時未能取得官網更新，存檔未附文字介紹。';
+      } else if (!paragraphs.length) {
+        message = '已收錄的資料未附文字介紹。';
+      } else if (story?.source === 'live') {
+        message = '已同步官網最新介紹';
       }
-      if (story?.live_unavailable) storyStatus.textContent += ' 暫時未能取得官網更新，現顯示本期存檔。';
+      storyStatus.textContent = message;
+      storyStatus.hidden = !message;
     },
     markStoryFallback(cause) {
       storyStatus.hidden = false;

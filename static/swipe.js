@@ -1,5 +1,5 @@
-import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=37';
-import { ICONS } from './icons.js?v=37';
+import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=38.1';
+import { ICONS } from './icons.js?v=38.1';
 
 const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗']];
 const number = new Intl.NumberFormat('zh-HK');
@@ -51,7 +51,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   actionDock.hidden = true;
   const skipButton = iconPill(ICONS.close, '', 'swipe-action-btn is-skip', () => move('left', area.querySelector('.swipe-card')));
   const saveButton = iconPill(ICONS.paw, '', 'swipe-action-btn is-save', () => move('right', area.querySelector('.swipe-card')));
-  actionDock.append(skipButton, saveButton, el('p', 'swipe-action-hint', '左右滑動卡片 · 點擊相片查看完整檔案'));
+  actionDock.append(skipButton, saveButton);
   const announced = el('div', 'swipe-visually-hidden');
 
   announced.setAttribute('aria-live', 'polite');

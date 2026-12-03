@@ -13,12 +13,12 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="/static/icon-192.png">
-  <link rel="stylesheet" href="/static/app.css?v=37">
-  <link rel="modulepreload" href="/static/dom.js?v=37">
-  <link rel="modulepreload" href="/static/account.js?v=37">
-  <link rel="modulepreload" href="/static/icons.js?v=37">
-  <link rel="modulepreload" href="/static/learn.js?v=37">
-  <script type="module" src="/static/mobile.js?v=37"></script>
+  <link rel="stylesheet" href="/static/app.css?v=38.1">
+  <link rel="modulepreload" href="/static/dom.js?v=38.1">
+  <link rel="modulepreload" href="/static/account.js?v=38.1">
+  <link rel="modulepreload" href="/static/icons.js?v=38.1">
+  <link rel="modulepreload" href="/static/learn.js?v=38.1">
+  <script type="module" src="/static/mobile.js?v=38.1"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" media="print" onload="this.onload=null;this.media='all'" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&amp;display=swap">
@@ -88,20 +88,16 @@
     <main class="app-content" id="app-content">
       <section id="home" class="app-screen home-screen" aria-labelledby="home-heading">
         <div class="home-greeting-bar">
-          <div>
-            <p id="home-date" class="home-date-kicker">香港公開領養</p>
-            <p id="home-greeting" class="home-greeting-text">你好</p>
-          </div>
-          <a href="#privacy-policy" class="home-source-link">資料與隱私</a>
+          <p id="home-date" class="home-date-kicker">香港公開領養</p>
+          <p id="home-greeting" class="home-greeting-text">你好</p>
         </div>
 
         <div class="home-main-col">
           <div class="hero-card">
             <div class="hero-top">
               <div class="hero-copy">
-                <span class="hero-brand-badge"><span data-hero-icon="brandLogo" aria-hidden="true"></span>香港貓狗領養名錄</span>
+                <span class="hero-brand-badge"><span data-hero-icon="brandLogo" aria-hidden="true"></span>以領養代替購買</span>
                 <h1 id="home-heading">在香港，<br>牠們正在<em>等待你</em></h1>
-                <p class="hero-lead">以領養代替購買</p>
               </div>
               <div class="hero-pets-pair">
                 <button type="button" id="hero-cat-btn" class="hero-photo is-cat" aria-label="探索待領養貓咪">
@@ -138,10 +134,7 @@
 
           <div class="stats-section" id="home-totals" data-loading="true" aria-busy="true">
             <div class="stats-heading">
-              <div>
-                <h2>全港領養概況</h2>
-                <p id="home-release" class="source-note"></p>
-              </div>
+              <h2>全港領養概況</h2>
               <a href="#insights" class="stats-more-link">數據看板 ›</a>
             </div>
 
@@ -290,15 +283,6 @@
             </a>
           </div>
         </section>
-
-        <aside class="install-box" id="install-box">
-          <img src="/static/icon-192.png" width="44" height="44" alt="" referrerpolicy="no-referrer">
-          <div>
-            <strong>加入主畫面</strong>
-            <p id="install-detail" hidden>從瀏覽器選單點選「加入主畫面」。</p>
-          </div>
-          <button type="button" class="app-action app-action-soft" id="install-button">安裝</button>
-        </aside>
 
         <div class="saved-footer-links">
           <div id="account-footer"></div>

@@ -220,10 +220,6 @@ a { color: inherit; }
 
 /* Home Screen — Figma Make Warm Glass Design */
 .home-greeting-bar {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
   margin-bottom: 16px;
 }
 .home-date-kicker {
@@ -239,15 +235,6 @@ a { color: inherit; }
   font-weight: 900;
   color: var(--app-ink);
 }
-.home-source-link {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--app-accent);
-  text-decoration: none;
-  padding: 6px 0;
-  white-space: nowrap;
-}
-.home-source-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 .hero-card {
   display: grid;
@@ -310,14 +297,6 @@ a { color: inherit; }
 .hero-copy h1 em {
   font-style: normal;
   color: var(--app-accent);
-}
-
-.hero-lead {
-  margin: 0;
-  font-size: 0.83rem;
-  font-weight: 600;
-  line-height: 1.5;
-  color: var(--app-muted);
 }
 
 .hero-pets-pair {
@@ -485,7 +464,7 @@ a { color: inherit; }
 .stats-section { margin-top: 22px; }
 .stats-heading {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 12px;
@@ -517,6 +496,8 @@ a { color: inherit; }
 .stats-more-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 .overview-board {
+  --overview-cat-ink: #a34a12;
+  --overview-dog-ink: #104947;
   border-radius: 22px;
   background: var(--app-surface-solid);
   border: 1px solid rgba(138, 102, 76, 0.15);
@@ -583,14 +564,10 @@ a { color: inherit; }
   width: 19px;
   height: 19px;
 }
-.overview-species-item.is-cat .species-symbol {
-  background: #fde7cf;
-  color: #cf641f;
-}
-.overview-species-item.is-dog .species-symbol {
-  background: #fce0dc;
-  color: #cb4634;
-}
+.overview-species-item.is-cat { color: var(--overview-cat-ink); }
+.overview-species-item.is-cat .species-symbol { background: #ffe7c8; }
+.overview-species-item.is-dog { color: var(--overview-dog-ink); }
+.overview-species-item.is-dog .species-symbol { background: #d8ece7; }
 
 .overview-species-item strong {
   font-family: var(--app-display);
@@ -599,8 +576,6 @@ a { color: inherit; }
   line-height: 1;
   letter-spacing: -0.02em;
 }
-.overview-species-item.is-cat strong { color: #cf641f; }
-.overview-species-item.is-dog strong { color: #cb4634; }
 
 .overview-ratio-bar {
   margin: 0 18px 14px;
@@ -615,13 +590,13 @@ a { color: inherit; }
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #f4a261 0%, #d66a24 100%);
+  background: #cc792e;
 }
 .ratio-dog {
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #e06a56 0%, #c84433 100%);
+  background: var(--overview-dog-ink);
 }
 
 .overview-org-link {
@@ -1190,23 +1165,6 @@ a { color: inherit; }
 }
 .saved-remove:hover { background: rgba(160, 68, 35, 0.1); }
 
-.install-box {
-  margin-top: 18px;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: center;
-  background: var(--app-surface-solid);
-  border: 1px solid rgba(138, 102, 76, 0.15);
-  padding: 14px 16px;
-  border-radius: 20px;
-  box-shadow: none;
-}
-.install-box img { border-radius: 12px; }
-.install-box strong { display: block; font-size: 0.92rem; }
-.install-box p { font-size: 0.79rem; color: var(--app-muted); margin: 4px 0 0; line-height: 1.45; }
-.install-box button { min-height: 44px; }
-
 .profile-global-cta {
   margin-top: 18px;
   padding: 16px;
@@ -1256,7 +1214,6 @@ a { color: inherit; }
   .profile-section-heading { margin-bottom: 4px; }
   .quick-link-item { min-height: 52px; padding-block: 2px; gap: 2px; }
   .feature-icon { width: 32px; height: 32px; }
-  .install-box { margin-top: 8px; padding: 6px 10px; }
   .saved-footer-links { margin-top: 6px; }
 }
 
@@ -1577,6 +1534,11 @@ a { color: inherit; }
   }
 }
 
+@media (max-width: 400px) {
+  .pet-action-body:has(.pet-apply-check) { padding-inline: 12px; }
+  .pet-action-body .pet-apply-check { gap: 8px; padding-inline: 8px; }
+}
+
 @media (max-width: 375px) {
   .overview-total { flex-wrap: wrap; gap: 2px 6px; }
   .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1586,11 +1548,11 @@ a { color: inherit; }
 }
 
 @media (max-width: 350px) {
+  .pet-action-body:has(.pet-apply-check) { padding-inline: 6px; }
+  .pet-action-body .pet-apply-check { gap: 6px; padding-inline: 5px; font-size: .875rem; }
   .home-screen, .saved-screen, .account-screen, .privacy-screen { padding-inline: 14px; }
   .module-screen { padding-inline: 12px; }
   .app-header { padding-inline: 14px; }
-  .install-box { grid-template-columns: minmax(0, 1fr) auto; }
-  .install-box img { display: none; }
 }
 
 @media (display-mode: standalone) {
@@ -1614,7 +1576,6 @@ a { color: inherit; }
 }
 .wfh-skel-bar,
 .wfh-skel-card,
-#home-totals[data-loading='true'] #home-release,
 #home-totals[data-loading='true'] #total-count,
 #home-totals[data-loading='true'] #cats-count,
 #home-totals[data-loading='true'] #dogs-count,
@@ -1633,13 +1594,6 @@ a { color: inherit; }
 .wfh-skel-tall { height: 420px; }
 .wfh-deck-opening-photo { display:block; width:100%; height:100%; object-fit:cover; object-position:center 26%; border-radius:inherit; }
 
-#home-totals[data-loading='true'] #home-release {
-  display: inline-block;
-  min-width: 108px;
-  min-height: 14px;
-  border-radius: 6px;
-  color: transparent;
-}
 #home-totals[data-loading='true'] #total-count {
   display: inline-block;
   min-width: 78px;
@@ -1684,7 +1638,6 @@ a { color: inherit; }
   }
   .wfh-skel-bar,
   .wfh-skel-card,
-  #home-totals[data-loading='true'] #home-release,
   #home-totals[data-loading='true'] #total-count,
   #home-totals[data-loading='true'] #cats-count,
   #home-totals[data-loading='true'] #dogs-count,

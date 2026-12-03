@@ -1,5 +1,5 @@
-import { el, ensureStylesheet } from './dom.js?v=37';
-import { ICONS as SVGS } from './icons.js?v=37';
+import { el, ensureStylesheet } from './dom.js?v=38.1';
+import { ICONS as SVGS } from './icons.js?v=38.1';
 
 const QUESTIONS = [
   ['budget', '長期照顧預算', '', ['已有固定預算及儲備', '正在規劃開支', '尚未評估']],
@@ -27,7 +27,7 @@ function installStyle() {
 }
 
 function userLabel(provider) {
-  return { google: 'Google 模擬帳戶', apple: 'Apple 模擬帳戶' }[provider] || '本機 Demo 帳戶';
+  return { google: 'Google 登入', apple: 'Apple 登入' }[provider] || '本機帳戶';
 }
 
 function readiness(questionnaire) {
@@ -644,13 +644,7 @@ export function createAccount({ api, onChange, navigate }) {
       const copyBox = el('span', 'match-archive-copy');
       copyBox.append(
         el('strong', '', draftScore !== null ? `領養準備度自評 · ${draftScore}%` : '領養準備度自評'),
-        el(
-          'p',
-          '',
-          draftScore !== null
-            ? '已完成自評，可查看結果或登入保存'
-            : '訪客可直接填寫 6 題，完成後再選擇登入保存',
-        ),
+        el('p', '', draftScore !== null ? '已完成，可查看或登入保存' : '免登入填寫 6 題照顧評估'),
       );
       const ctaSpan = el('span', 'match-archive-cta');
       const arrowWrap = el('span');
@@ -671,11 +665,7 @@ export function createAccount({ api, onChange, navigate }) {
 
     const identity = el('div', 'profile-identity');
     identity.append(el('h2', '', display));
-    const loc = el('p', 'profile-meta');
-    const pinWrap = el('span');
-    pinWrap.innerHTML = SVGS.pin;
-    loc.append(pinWrap.firstElementChild, el('span', '', `香港 · ${userLabel(user.provider)}`));
-    identity.append(loc);
+    identity.append(el('p', 'profile-meta', userLabel(user.provider)));
 
     topRow.append(avatar, identity);
     profileCard.append(topRow);
@@ -702,7 +692,7 @@ export function createAccount({ api, onChange, navigate }) {
     const copyBox = el('span', 'match-archive-copy');
     copyBox.append(
       el('strong', '', '領養準備度自評'),
-      el('p', '', score === null ? '透過 6 題檢視照顧準備，設定領養偏好' : `準備度 ${score}% · 點擊更新偏好`),
+      el('p', '', score === null ? '6 題檢視照顧準備' : '調整偏好與重新自評'),
     );
     const ctaSpan = el('span', score === null ? 'match-archive-cta is-primary' : 'match-archive-cta');
     const arrowWrap = el('span');

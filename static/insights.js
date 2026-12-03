@@ -1,6 +1,6 @@
-import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=37';
-import { ICONS } from './icons.js?v=37';
-import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=37';
+import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=38.1';
+import { ICONS } from './icons.js?v=38.1';
+import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=38.1';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const numberFormat = new Intl.NumberFormat('zh-HK');
@@ -184,8 +184,6 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
   stage.append(loading);
   block.append(stage);
 
-  const hint = node('p', 'mi-map-hint', '點選標記或選擇中心。灰點代表尚無可對應的檔案。');
-  block.append(hint);
   const choices = select('mi-select mi-centre-choice', '選擇公開領養中心',
     [['', '選擇領養中心'], ...[...shared].map(([id, point]) => [id, point.name]),
       ...centres.map(centre => [centre.id, centre.name + '（' + format(centre.count) + ' 則）'])], selectedCentre, onCentre);
@@ -486,7 +484,6 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
     choices.value = id;
     stage.classList.toggle('has-selection', Boolean(id));
     resetMapBtn.hidden = !id;
-    hint.hidden = Boolean(id);
     syncMarkersSelection(id);
     showCentre(id);
     if (changed) {
@@ -1105,13 +1102,14 @@ function flowChart(flow, waiting, priorBreed, onBreed, openProfile) {
   function draw() {
     output.replaceChildren();
     detail.textContent = '';
+    detail.hidden = true;
     reset.hidden = true;
     const links = all.filter(link => !breed || link.breedGroup === breed).map(link => ({...link}));
     const visibleCount = links.filter(link => rawNodes.get(link.source).column === 0).reduce((sum,link) => sum + link.value,0);
     const laterCount = status => links.filter(link => link.target === 'last:' + status).reduce((total,edge) => total + edge.value,0);
     const trial = laterCount('trial');
     const sub = [flow.observed_range, trial ? `較新快照有 ${format(trial)} 則列為申請中／試領養` : ''].filter(Boolean);
-    summary.replaceChildren(takeawayBanner('跨期追蹤',
+    summary.replaceChildren(takeawayBanner('',
       `兩次快照可比對 ${format(visibleCount)} 則刊登，其中 ${format(laterCount('adopted'))} 則在較新快照列為已領養`, sub.join(' · ')));
     if (caseEntry) caseEntry.hidden = Boolean(breed);
     if (!links.length) {
@@ -1142,7 +1140,8 @@ function flowChart(flow, waiting, priorBreed, onBreed, openProfile) {
       for (const [id, element] of labels) element.setAttribute('aria-pressed',String(id === selected));
       reset.hidden = !selected;
       const item = items.find(entry => entry.id === active);
-      detail.textContent = item ? `${item.label}：${format(item.amount)} 則刊登` : `本圖顯示 ${format(visibleCount)} 則刊登，點選節點可查看相連路徑。`;
+      detail.textContent = item ? `${item.label}：${format(item.amount)} 則刊登` : '';
+      detail.hidden = !item;
     }
 
     focus = id => {
@@ -1228,6 +1227,7 @@ function trendChart(data, species, lastMonth, onMonth) {
   const completeRows = rows.filter(row => series.every(item => finite(row[item.key])));
   const peakRow = completeRows.reduce((best, row) => !best || rowSum(row) >= rowSum(best) ? row : best, null);
   const highlight = node('div');
+  highlight.setAttribute('aria-live','polite');
   block.append(highlight);
   const first = rows[0].index;
   const last = rows.at(-1).index;
@@ -1274,10 +1274,7 @@ function trendChart(data, species, lastMonth, onMonth) {
   month.id = 'mi-trend-month';
   const monthCaption = node('label','mi-month-label','切換月份：');
   monthCaption.htmlFor = month.id;
-  const summary = node('span','mi-month-summary');
-  summary.setAttribute('aria-live','polite');
-  controls.append(monthCaption,month,summary);
-  const links = node('div','mi-link-row');
+  controls.append(monthCaption,month);
 
   function choose(row) {
     if (!row) return;
@@ -1304,9 +1301,9 @@ function trendChart(data, species, lastMonth, onMonth) {
     for (const item of series) {
       if (finite(row[item.key])) marker.append(drawing('circle',{cx:x,cy:vertical(row[item.key]),r:4.5,fill:item.color,stroke:'#fff9f1','stroke-width':1.5}));
     }
-    summary.textContent = series.map(item => `${item.label} ${finite(row[item.key]) ? format(row[item.key]) : '未記錄'}`).join(' · ');
-    const reference = source(row.source_url ? '查看所選月份的香港拯救貓狗協會月報' : '查看香港拯救貓狗協會月報來源',row.source_url || data.timeline_source_url);
-    links.replaceChildren(...(reference ? [reference] : []));
+    controls.querySelector('a')?.remove();
+    const reference = source('月報來源 ↗',row.source_url || data.timeline_source_url);
+    if (reference) controls.append(reference);
   }
   graph.addEventListener('click', event => {
     const box = graph.getBoundingClientRect();
@@ -1333,12 +1330,13 @@ function trendChart(data, species, lastMonth, onMonth) {
   }
   table.append(head,body);
   details.append(table);
-  block.append(legend,plot,controls,links,details);
+  block.append(legend,plot,controls,details);
   return block;
 }
 
 function listingSample(root, scope, openProfile, api, filters) {
-  const heading = node('h4', '', scope ? `${scope} · 待領養` : '待領養動物');
+  const title = scope || '待領養動物';
+  const heading = node('h4', '', title);
   heading.tabIndex = -1;
   const list = node('div', 'mi-sample-list');
   const note = node('p', 'mi-note');
@@ -1349,6 +1347,7 @@ function listingSample(root, scope, openProfile, api, filters) {
   async function load() {
     more.disabled = true;
     more.hidden = !page;
+    note.hidden = false;
     note.textContent = '正在讀取檔案…';
     try {
       const result = await api.get('/api/listings', {...filters, page:page + 1, page_size:12});
@@ -1367,7 +1366,9 @@ function listingSample(root, scope, openProfile, api, filters) {
       }
       if (page && firstNewRow) firstNewRow.focus();
       page++;
-      note.textContent = result.total ? `已顯示 ${format(list.childElementCount)} / ${format(result.total)} 則檔案` : '這個篩選暫無符合的檔案。';
+      heading.textContent = result.total > 0 ? `${title}（${format(result.total)}）` : title;
+      note.hidden = result.total > 0;
+      note.textContent = note.hidden ? '' : '這個篩選暫無符合的檔案。';
       more.textContent = '顯示更多檔案';
       more.hidden = !result.items.length || list.childElementCount >= result.total;
     } catch {
@@ -1386,10 +1387,7 @@ export function mountInsights(root, {api, openProfile, initialDashboard}) {
   ensureStylesheet('/static/insights.css', 'waiting-for-home-insights-css').catch(() => {});
   const screen = node('section','mobile-insights');
   const header = node('header','mi-header');
-  const headerRow = node('div','mi-header-row');
-  const snapshotMeta = node('span','mi-snapshot-meta','');
-  headerRow.append(node('h2','','領養數據'),snapshotMeta);
-  header.append(headerRow);
+  header.append(node('h2','','領養數據'));
   const tabs = node('div','mi-tabs');
   tabs.setAttribute('role','tablist');
   tabs.setAttribute('aria-label','數據圖表');
@@ -1521,7 +1519,6 @@ export function mountInsights(root, {api, openProfile, initialDashboard}) {
         clearActiveMap();
         refresh();
       }));
-    snapshotMeta.textContent = data.release_date ? `快照 ${data.release_date}` : '';
     statusPane.hidden = true;
     statusPane.replaceChildren();
 

@@ -1,7 +1,7 @@
-import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=37';
-import { createAccount } from './account.js?v=37';
-import { ICONS } from './icons.js?v=37';
-import { mountArticles, openGuide } from './learn.js?v=37';
+import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=38.1';
+import { createAccount } from './account.js?v=38.1';
+import { ICONS } from './icons.js?v=38.1';
+import { mountArticles, openGuide } from './learn.js?v=38.1';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
@@ -181,7 +181,7 @@ function prefetchAnimal(id) {
   });
 }
 
-let swipeView, insightsView, installEvent, screen = '';
+let swipeView, insightsView, screen = '';
 let discoverPromise = null;
 let discoverGeneration = 0;
 let homeSwipeStart = null, homeSwipeStartAt = 0;
@@ -624,7 +624,6 @@ async function loadHome() {
     const dogsRatio = byId('dogs-ratio');
     if (catsRatio) catsRatio.style.width = `${catPct}%`;
     if (dogsRatio) dogsRatio.style.width = `${dogPct}%`;
-    byId('home-release').textContent = `快照 ${overview.release_date}`;
     delete totalsSection.dataset.loading;
     totalsSection.removeAttribute('aria-busy');
 
@@ -676,9 +675,7 @@ function refreshSaved() {
   const target = byId('saved-list');
   target.replaceChildren();
   const items = favorites();
-  byId('saved-count-note').textContent = items.length
-    ? `共收藏 ${items.length.toLocaleString('zh-HK')} 隻待領養毛孩，點擊卡片可查閱詳情與申請方式`
-    : '';
+  byId('saved-count-note').textContent = items.length ? `共 ${items.length.toLocaleString('zh-HK')} 隻毛孩` : '';
   if (!items.length) {
     const box = newText('div', '', 'saved-empty');
     if (account.getUser()) {
@@ -832,28 +829,6 @@ function navigate(event) {
   if (screen === 'saved') refreshSaved();
   if (animal) openProfile(animal, { fromDeepLink });
 }
-
-window.addEventListener('beforeinstallprompt', event => {
-  event.preventDefault();
-  installEvent = event;
-});
-window.addEventListener('appinstalled', () => {
-  byId('install-box').hidden = true;
-});
-byId('install-box').hidden = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-byId('install-button').addEventListener('click', async () => {
-  if (!installEvent) {
-    byId('install-detail').hidden = !byId('install-detail').hidden;
-    return;
-  }
-  const event = installEvent;
-  installEvent = null;
-  try {
-    await event.prompt();
-  } catch {
-    byId('install-detail').hidden = false;
-  }
-});
 
 byId('saved-guide-btn')?.addEventListener('click', openGuide);
 
