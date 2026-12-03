@@ -186,6 +186,7 @@ a { color: inherit; }
   flex-shrink: 0;
 }
 .app-bookmarks:hover { background: rgba(156, 66, 31, 0.08); }
+.app-bookmarks[aria-current="page"] { background: #fbe6d3; box-shadow: inset 0 0 0 1px var(--app-edge); }
 .app-bookmarks:active { opacity: 0.78; }
 
 #header-count {
@@ -215,7 +216,7 @@ a { color: inherit; }
 
 .app-screen { min-height: 100%; }
 .module-screen { padding: 16px 18px 28px; }
-.home-screen, .saved-screen, .privacy-screen { padding: 18px 18px 34px; }
+.home-screen, .saved-screen, .account-screen, .privacy-screen { padding: 18px 18px 34px; }
 
 /* Home Screen — Figma Make Warm Glass Design */
 .home-greeting-bar {
@@ -1069,13 +1070,13 @@ a { color: inherit; }
   color: var(--app-muted);
 }
 
-.saved-heading-row {
-  margin: 22px 0 10px;
-}
+.saved-screen .screen-title { margin-bottom: 14px; }
+.saved-screen h1 { margin: 0; font-size: 1.52rem; font-weight: 900; }
+.saved-screen .source-note:empty { display: none; }
 
 .quick-links-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -1116,7 +1117,6 @@ a { color: inherit; }
 .feature-icon svg { width: 20px; height: 20px; }
 .feature-orange { background: #fde6cf; color: #c85c1e; }
 .feature-amber { background: #fef0d1; color: #b56a18; }
-.feature-teal { background: #dff2ec; color: #246c58; }
 .feature-rose { background: #fce2df; color: #b9463b; }
 
 .saved-empty {
@@ -1189,12 +1189,6 @@ a { color: inherit; }
   transition: background-color 160ms var(--app-ease);
 }
 .saved-remove:hover { background: rgba(160, 68, 35, 0.1); }
-.saved-chevron {
-  padding-inline: 14px;
-  color: var(--app-accent);
-  font-size: 1.2rem;
-  font-weight: 700;
-}
 
 .install-box {
   margin-top: 18px;
@@ -1254,6 +1248,16 @@ a { color: inherit; }
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+@media (max-height: 740px) and (orientation: portrait) {
+  .account-screen { padding-block: 8px; }
+  .profile-quick-section { margin-top: 8px; padding: 8px 10px; }
+  .profile-section-heading { margin-bottom: 4px; }
+  .quick-link-item { min-height: 52px; padding-block: 2px; gap: 2px; }
+  .feature-icon { width: 32px; height: 32px; }
+  .install-box { margin-top: 8px; padding: 6px 10px; }
+  .saved-footer-links { margin-top: 6px; }
 }
 
 .privacy-link, .privacy-back {
@@ -1331,8 +1335,6 @@ a { color: inherit; }
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-
-#matches-note { margin: 0 0 11px; }
 
 /* Learn & Process Modal */
 .learn-modal {
@@ -1581,11 +1583,10 @@ a { color: inherit; }
   .hero-card { padding: 16px; gap: 14px; }
   .hero-top { grid-template-columns: minmax(0, 1fr) 116px; gap: 10px; }
   .hero-copy h1 { font-size: clamp(1.15rem, 5.55vw, 1.3rem); }
-  .quick-links-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 350px) {
-  .home-screen, .saved-screen, .privacy-screen { padding-inline: 14px; }
+  .home-screen, .saved-screen, .account-screen, .privacy-screen { padding-inline: 14px; }
   .module-screen { padding-inline: 12px; }
   .app-header { padding-inline: 14px; }
   .install-box { grid-template-columns: minmax(0, 1fr) auto; }

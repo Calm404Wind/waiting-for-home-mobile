@@ -1,6 +1,6 @@
-import { el as element, ensureStylesheet, previewPhotoUrl } from './dom.js?v=36';
-import { ICONS } from './icons.js?v=36';
-import { elapsedSummary } from './wait-labels.js?v=36';
+import { el as element, ensureStylesheet, previewPhotoUrl } from './dom.js?v=37';
+import { ICONS } from './icons.js?v=37';
+import { elapsedSummary } from './wait-labels.js?v=37';
 
 
 const SPECIES = { cat: '貓', dog: '狗' };
@@ -420,7 +420,7 @@ export function openAnimal(listingId, options, initialDetail) {
   return true;
 }
 
-function showAnimal(listingId, { api, isSaved, toggleSaved, isLiked, toggleLike, onShare, onApply, onClose }, entry, initialDetail) {
+function showAnimal(listingId, { api, isSaved, toggleSaved, onShare, onApply, onClose }, entry, initialDetail) {
   if (activeProfile?.dialog.open && activeProfile.dialog.dataset.listingId === listingId && activeProfile.entry?.key === entry?.key) return;
   const previousFocus = document.activeElement;
   activeProfile?.dialog.close();
@@ -449,20 +449,15 @@ function showAnimal(listingId, { api, isSaved, toggleSaved, isLiked, toggleLike,
     }
   }
   const share = button('as-icon as-share', '分享這則檔案', () => runAction(share, onShare, '暫時無法開啟分享。'), '分享');
-  const like = button('as-icon as-like', '點讚這則檔案', () => runAction(like, toggleLike, '暫時無法更新點讚。'));
   const save = button('as-icon as-save', '收藏這則檔案', () => runAction(save, toggleSaved, '暫時無法更新收藏。'));
-  for (const control of [share, like, save]) control.hidden = true;
+  for (const control of [share, save]) control.hidden = true;
   function updateActions() {
     const saved = Boolean(isSaved?.(listingId));
-    const liked = Boolean(isLiked?.(listingId));
     save.innerHTML = `${ICONS.bookmark}<span>${saved ? '已收藏' : '收藏'}</span>`;
     save.setAttribute('aria-pressed', String(saved));
     save.setAttribute('aria-label', saved ? '取消收藏' : '收藏這則檔案');
-    like.innerHTML = ICONS.heart;
-    like.setAttribute('aria-pressed', String(liked));
-    like.setAttribute('aria-label', liked ? '取消點讚' : '點讚這則檔案');
   }
-  actions.append(share, like, save);
+  actions.append(share, save);
   top.append(back, element('p', 'as-top-title', '動物檔案'), actions, feedback);
   const body = element('div', 'as-scroll');
   const footer = element('div', 'as-bottom');
@@ -505,7 +500,6 @@ function showAnimal(listingId, { api, isSaved, toggleSaved, isLiked, toggleLike,
       dialog.removeAttribute('aria-label');
       dialog.setAttribute('aria-labelledby', 'mobile-animal-name');
       share.hidden = !onShare;
-      like.hidden = !toggleLike;
       save.hidden = !toggleSaved;
       updateActions();
 
@@ -523,7 +517,7 @@ function showAnimal(listingId, { api, isSaved, toggleSaved, isLiked, toggleLike,
       const error = element('div', 'as-card as-loading');
       error.setAttribute('role', 'alert');
       footer.hidden = true;
-      for (const control of [share, like, save]) control.hidden = true;
+      for (const control of [share, save]) control.hidden = true;
       if (cause.code === 'test-access') {
         const verify = element('a', 'as-retry', cause.action + '並返回檔案');
         verify.href = cause.href;

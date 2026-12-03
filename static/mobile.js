@@ -1,18 +1,20 @@
-import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=36';
-import { createAccount } from './account.js?v=36';
-import { ICONS } from './icons.js?v=36';
-import { mountArticles, openGuide } from './learn.js?v=36';
+import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=37';
+import { createAccount } from './account.js?v=37';
+import { ICONS } from './icons.js?v=37';
+import { mountArticles, openGuide } from './learn.js?v=37';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
 const byId = id => document.getElementById(id);
-const views = ['home', 'discover', 'insights', 'saved', 'privacy-policy'];
+const views = ['home', 'discover', 'insights', 'saved', 'account', 'privacy-policy'];
 const newText = (tag, text, className = '') => el(tag, className, text);
 
 const snapshotCache = new Map();
 const inflightGets = new Map();
 const modulePromises = new Map();
-let gatedSession = location.hostname.endsWith('.trycloudflare.com') || location.hostname.endsWith('.app.lhr.life');
+const isTestTunnel = ['.trycloudflare.com', '.app.lhr.life', '.srv.us', '.devtunnels.ms']
+  .some(suffix => location.hostname.endsWith(suffix));
+let gatedSession = isTestTunnel;
 
 function loadModule(path) {
   let pendingModule = modulePromises.get(path);
@@ -27,7 +29,7 @@ function loadModule(path) {
 }
 
 function isSnapshotGet(path, params = {}) {
-  if (path === '/api/overview' || path === '/api/maps-config' || path === '/api/listings' ||
+  if (path === '/api/overview' || path === '/api/map-districts' || path === '/api/listings' ||
       path === '/api/dashboard' || path === '/api/research') {
     return true;
   }
@@ -86,22 +88,26 @@ async function fetchJson(method, url, { body, cacheable = false, silent = false 
   const redirected = response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
   const gateDeniedWrite = method !== 'GET' && response.status === 401 &&
     (response.headers.get('content-type') || '').toLowerCase().startsWith('text/plain');
-  if ((redirected || gateDeniedWrite) && location.hostname.endsWith('.trycloudflare.com')) {
+  if ((redirected || gateDeniedWrite) && isTestTunnel) {
     throw testAccessRequired(url.pathname, false, silent);
   }
+  const expiredDetail = response.status === 401 && gatedSession && url.pathname.startsWith('/api/listings/');
   let payload;
   try {
     payload = await response.json();
   } catch {
-    const error = new Error('資料服務目前無法回應。');
-    error.status = response.status;
-    throw error;
+    if (!expiredDetail) {
+      const error = new Error('資料服務目前無法回應。');
+      error.status = response.status;
+      throw error;
+    }
   }
   if (!response.ok) {
-    if (response.status === 401 && payload?.code === 'group_login_required') {
-      throw testAccessRequired(url.pathname, true, silent);
+    const groupLogin = response.status === 401 && payload?.code === 'group_login_required';
+    if (groupLogin || expiredDetail) {
+      throw testAccessRequired(url.pathname, groupLogin, silent);
     }
-    const error = new Error(typeof payload.detail === 'string' ? payload.detail : '未能完成此項操作。');
+    const error = new Error(typeof payload?.detail === 'string' ? payload.detail : '未能完成此項操作。');
     error.status = response.status;
     throw error;
   }
@@ -185,27 +191,40 @@ let insightsPromise = null;
 let pendingMapShortcut = false;
 let latestProfileTicket = 0;
 const scrollPositions = new Map();
-let matchesVersion = '', matchesRequest = 0;
 const mounts = new Set();
 const announcements = newText('div', '', 'app-sr-only');
 announcements.setAttribute('aria-live', 'polite');
 document.body.append(announcements);
 
-const account = createAccount({ api, onChange: refreshAccount, navigate: goTo });
+const account = createAccount({
+  api, onChange: refreshAccount,
+  navigate(view) {
+    // An explicit quiz choice starts a fresh deck, including the “either” choice.
+    // Normal tab navigation keeps the reader's filters and position.
+    if (view.split('?', 1)[0] === 'discover') {
+      resetDiscoverView();
+      scrollPositions.delete('discover');
+    }
+    goTo(view);
+  },
+});
 const favorites = () => account.getUser()?.favorites || [];
 const isSaved = id => favorites().some(item => item.id === id);
-const isLiked = id => account.getUser()?.likes?.includes(id) ?? false;
 const pending = new Set();
 
-function clearSwipeSession() {
+function resetDiscoverView() {
   discoverGeneration++;
   clearDiscoverWarmup();
-  homeSwipeStart = null;
-  homeSwipeStartAt = 0;
   swipeView?.destroy();
   swipeView = null;
   discoverPromise = null;
   byId('swipe-root').replaceChildren();
+}
+
+function clearSwipeSession() {
+  resetDiscoverView();
+  homeSwipeStart = null;
+  homeSwipeStartAt = 0;
   snapshotCache.clear();
   inflightGets.clear();
   prefetchedAnimals.clear();
@@ -219,12 +238,15 @@ function testAccessRequired(path, useKey, silent = false) {
   if (validId(profileId)) {
     returnUrl.searchParams.set('animal', profileId);
     returnUrl.hash = location.hash || '#home';
+    // The gateway needs a document request even when this profile is already open.
+    if (!useKey) returnUrl.searchParams.set('resume', returnUrl.hash.slice(1));
   } else {
     returnUrl.searchParams.set('resume', location.hash.slice(1) || 'home');
   }
-  const error = new Error(useKey ? '請用小組帳戶和密鑰登入。' : '小組測試入口要求驗證電郵。');
+  const error = new Error(useKey ? '請用小組帳戶和密鑰登入。' : '請重新驗證小組測試登入狀態，再返回這一頁。');
   error.code = 'test-access';
-  error.action = useKey ? '登入' : '驗證電郵';
+  error.status = 401;
+  error.action = useKey ? '登入' : '重新驗證';
   error.href = useKey
     ? '/group/login?' + new URLSearchParams({ next: returnUrl.pathname + returnUrl.search + returnUrl.hash })
     : returnUrl.href;
@@ -244,6 +266,8 @@ function showVerificationNotice(error) {
   verify.href = error.href;
   notice.append(newText('p', error.message), verify);
   content.prepend(notice);
+  notice.scrollIntoView({ block: 'nearest' });
+  error.handled = true;
 }
 
 function updateGreeting() {
@@ -280,33 +304,27 @@ function refreshAccount(user, previousId) {
   updateGreeting();
   refreshSaved();
   swipeView?.refreshSaved();
-  if (screen === 'saved') refreshMatches();
 }
 
-async function toggleRelation(item, collection, read, label) {
-  if (!validId(item?.id)) return null;
-  const key = `${collection}/${item.id}`;
-  if (pending.has(key)) return null;
-  pending.add(key);
+async function toggleSaved(item) {
+  if (!validId(item?.id) || pending.has(item.id)) return null;
+  pending.add(item.id);
   try {
-    if (!(await account.requireUser(label))) return null;
-    const path = `/api/account/${key}`;
-    const result = read(item.id) ? await api.delete(path) : await api.put(path);
+    if (!(await account.requireUser('收藏'))) return null;
+    const path = `/api/account/favorites/${item.id}`;
+    const result = isSaved(item.id) ? await api.delete(path) : await api.put(path);
     account.setUser(result.user);
-    const selected = read(item.id);
-    announcements.textContent = `${selected ? '已' : '已取消'}${label} ${item.name || ''}`;
+    const selected = isSaved(item.id);
+    announcements.textContent = `${selected ? '已收藏' : '已取消收藏'} ${item.name || ''}`;
     return selected;
   } catch (error) {
-    if (error.status === 401) await account.load({ refresh: true });
+    if (error.status === 401 && error.code !== 'test-access') await account.load({ refresh: true });
     announcements.textContent = error.message;
     return null;
   } finally {
-    pending.delete(key);
+    pending.delete(item.id);
   }
 }
-
-const toggleSaved = item => toggleRelation(item, 'favorites', isSaved, '收藏');
-const toggleLike = item => toggleRelation(item, 'likes', isLiked, '點讚');
 
 const onShare = async item => {
   try {
@@ -335,7 +353,8 @@ const onApply = async item => {
 const openProfile = async (id, { fromDeepLink = false } = {}) => {
   if (!validId(id)) return;
   const ticket = ++latestProfileTicket;
-  const detailRequest = readWhileModuleLoads('/api/listings/' + encodeURIComponent(id));
+  const detailPath = '/api/listings/' + encodeURIComponent(id);
+  const detailRequest = readWhileModuleLoads(detailPath);
   try {
     const [{ openAnimal }] = await Promise.all([
       loadModule('./profile.js'),
@@ -347,16 +366,25 @@ const openProfile = async (id, { fromDeepLink = false } = {}) => {
       fromDeepLink,
       isSaved,
       toggleSaved,
-      isLiked,
-      toggleLike,
       onShare,
       onApply,
       onClose: () => swipeView?.refreshSaved(),
     }, detailRequest);
     swipeView?.setActive();
     return opened;
-  } catch {
-    announcements.textContent = '暫時未能載入動物檔案模組。';
+  } catch (error) {
+    // Dynamic imports omit HTTP status. The parallel detail request can still
+    // identify an expired group session before the profile module opens.
+    if (gatedSession && error?.status !== 401 && !error?.handled) {
+      try { await detailRequest; }
+      catch (cause) { if (cause?.status === 401) error = cause; }
+    }
+    if (ticket !== latestProfileTicket || error?.handled) return;
+    if (error?.status === 401 && (gatedSession || error.code === 'test-access')) {
+      showVerificationNotice(error.code === 'test-access' ? error : testAccessRequired(detailPath, false, false));
+    } else {
+      announcements.textContent = '暫時未能載入動物檔案模組。';
+    }
   }
 };
 
@@ -648,21 +676,28 @@ function refreshSaved() {
   const target = byId('saved-list');
   target.replaceChildren();
   const items = favorites();
+  byId('saved-count-note').textContent = items.length
+    ? `共收藏 ${items.length.toLocaleString('zh-HK')} 隻待領養毛孩，點擊卡片可查閱詳情與申請方式`
+    : '';
   if (!items.length) {
     const box = newText('div', '', 'saved-empty');
-    const start = newText('a', '去探索', 'app-action app-action-soft');
-    start.href = '#discover';
-    box.append(
-      newText('p', account.getUser() ? '尚未收藏動物' : '登入後可收藏動物'),
-      start,
-    );
+    if (account.getUser()) {
+      const start = newText('a', '去探索', 'app-action app-action-soft');
+      start.href = '#discover';
+      box.append(newText('p', '尚未收藏動物'), start);
+    } else {
+      const login = newText('button', '登入查看收藏', 'app-action app-action-soft');
+      login.type = 'button';
+      login.onclick = () => account.openLogin({ reason: '收藏' });
+      box.append(newText('p', '登入後可查看你收藏的毛孩。'), login);
+    }
     target.append(box);
     return;
   }
-  for (const item of [...items].reverse()) target.append(createRecord(item, true));
+  for (const item of [...items].reverse()) target.append(createSavedCard(item));
 }
 
-function createRecord(item, deletable) {
+function createSavedCard(item) {
   const record = newText('article', '', 'saved-card');
   const open = newText('button', '', 'saved-open');
   open.type = 'button';
@@ -684,50 +719,12 @@ function createRecord(item, deletable) {
   open.append(thumbnail, words);
   open.addEventListener('pointerenter', () => prefetchAnimal(item.id), { once: true });
   open.onclick = () => openProfile(item.id);
-  record.append(open);
-  if (deletable) {
-    const remove = newText('button', '移除', 'saved-remove');
-    remove.type = 'button';
-    remove.setAttribute('aria-label', `移除 ${item.name} 收藏`);
-    remove.onclick = () => toggleSaved(item);
-    record.append(remove);
-  } else {
-    const chevron = newText('span', '›', 'saved-chevron');
-    chevron.setAttribute('aria-hidden', 'true');
-    record.append(chevron);
-  }
+  const remove = newText('button', '移除', 'saved-remove');
+  remove.type = 'button';
+  remove.setAttribute('aria-label', `移除 ${item.name} 收藏`);
+  remove.onclick = () => toggleSaved(item);
+  record.append(open, remove);
   return record;
-}
-
-async function refreshMatches() {
-  const current = account.getUser();
-  const section = byId('matches-root');
-  const root = byId('matches-list');
-  const note = byId('matches-note');
-  const key = current?.questionnaire ? JSON.stringify([current.id, current.questionnaire.answers]) : '';
-  section.hidden = !key;
-  if (!key) {
-    matchesVersion = '';
-    ++matchesRequest;
-    root.replaceChildren();
-    return;
-  }
-  if (key === matchesVersion) return;
-  matchesVersion = key;
-  const attempt = ++matchesRequest;
-  note.textContent = '核對公開名錄的物種與體型…';
-  root.replaceChildren();
-  try {
-    const data = await api.get('/api/account/matches');
-    if (attempt !== matchesRequest) return;
-    note.textContent = `共 ${data.total} 則相符，顯示前 8 則`;
-    if (data.items.length) root.replaceChildren(...data.items.map(item => createRecord(item, false)));
-    else root.replaceChildren(newText('p', '暫無相符檔案。', 'source-note'));
-  } catch {
-    if (attempt !== matchesRequest) return;
-    matchesVersion = '';
-    note.textContent = '暫時無法載入符合偏好的檔案。';
-  }
 }
 
 function goTo(view) {
@@ -817,7 +814,7 @@ function navigate(event) {
   if (screen !== 'discover') clearDiscoverWarmup();
   for (const viewName of views) byId(viewName).hidden = screen !== viewName;
   swipeView?.setActive();
-  const activeTab = screen === 'privacy-policy' ? 'saved' : screen;
+  const activeTab = screen === 'privacy-policy' ? 'account' : screen;
   for (const tab of document.querySelectorAll('[data-screen]')) {
     if (tab.dataset.screen === activeTab) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
@@ -832,10 +829,7 @@ function navigate(event) {
     ensureInsights(mapShortcut);
   }
   content.scrollTop = mapShortcut || route.centreId ? 0 : scrollPositions.get(screen) || 0;
-  if (screen === 'saved') {
-    refreshSaved();
-    refreshMatches();
-  }
+  if (screen === 'saved') refreshSaved();
   if (animal) openProfile(animal, { fromDeepLink });
 }
 

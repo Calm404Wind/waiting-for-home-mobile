@@ -1,6 +1,6 @@
-import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=36';
-import { ICONS } from './icons.js?v=36';
-import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=36';
+import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=37';
+import { ICONS } from './icons.js?v=37';
+import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=37';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const numberFormat = new Intl.NumberFormat('zh-HK');
@@ -520,9 +520,13 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
   return { block, update, shared, resize, destroy };
 }
 
-function takeawayBanner(kicker, lead, sub = '') {
+function takeawayBanner(kicker, lead, sub = '', icon = '') {
   const box = node('div', 'mi-takeaway');
-  if (kicker) box.append(node('span', 'mi-takeaway-kicker', kicker));
+  if (kicker) {
+    const label = node('span', 'mi-takeaway-kicker', kicker);
+    if (icon) label.insertAdjacentHTML('afterbegin', icon);
+    box.append(label);
+  }
   box.append(node('p', 'mi-takeaway-lead', lead));
   if (sub) box.append(node('p', 'mi-takeaway-sub', sub));
   return box;
@@ -1294,7 +1298,7 @@ function trendChart(data, species, lastMonth, onMonth) {
     } else if (recorded.length) {
       sub = series.filter(item => !finite(row[item.key])).map(item => `${item.label}的領養數字未記錄`).join('、');
     }
-    highlight.replaceChildren(takeawayBanner('🐾 幸福捷報', lead, sub));
+    highlight.replaceChildren(takeawayBanner('幸福捷報', lead, sub, ICONS.paw));
     const x = horizontal(row.index);
     marker.replaceChildren(drawing('line',{x1:x,x2:x,y1:top,y2:bottom,class:'mi-active-line'}));
     for (const item of series) {

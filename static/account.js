@@ -1,5 +1,5 @@
-import { el, ensureStylesheet } from './dom.js?v=36';
-import { ICONS as SVGS } from './icons.js?v=36';
+import { el, ensureStylesheet } from './dom.js?v=37';
+import { ICONS as SVGS } from './icons.js?v=37';
 
 const QUESTIONS = [
   ['budget', '長期照顧預算', '', ['已有固定預算及儲備', '正在規劃開支', '尚未評估']],
@@ -120,10 +120,10 @@ export function createAccount({ api, onChange, navigate }) {
         intro: '申請領養前請先登入，完成準備確認後即可前往機構官網。',
       };
     }
-    if (reason === '保存配對結果') {
+    if (reason === '保存自評結果') {
       return {
-        title: '登入以保存配對結果',
-        intro: '登入後會立即儲存你的自評分數，並顯示符合偏好的待領養貓狗。',
+        title: '登入以保存自評結果',
+        intro: '登入後會儲存你的準備度分數和領養偏好。',
       };
     }
     if (reason === '收藏') {
@@ -132,15 +132,9 @@ export function createAccount({ api, onChange, navigate }) {
         intro: '登入後即可將喜歡的貓狗加入收藏清單，隨時回來查看。',
       };
     }
-    if (reason === '點讚') {
-      return {
-        title: '登入以記錄點讚',
-        intro: '登入後即可為喜歡的動物點讚。',
-      };
-    }
     return {
       title: '登入「等一個家」',
-      intro: reason ? `${reason}前請先登入。` : '登入以保存收藏清單、點讚與領養準備度結果。',
+      intro: reason ? `${reason}前請先登入。` : '登入以保存收藏清單與領養準備度結果。',
     };
   }
 
@@ -347,6 +341,14 @@ export function createAccount({ api, onChange, navigate }) {
     return match ? `${pref[1]}：${match[1]}` : '';
   }
 
+  function exploreButton(answers, close) {
+    return button('依偏好前往探索', () => {
+      close?.();
+      const species = answers?.preferredSpecies;
+      navigate?.(species === 'cat' || species === 'dog' ? `discover?species=${species}` : 'discover');
+    }, 'wfa-explore');
+  }
+
   function openQuestionnaire({ required = false } = {}) {
     if (required && !user) return Promise.resolve(null);
     if (quizRequest) return quizRequest;
@@ -375,7 +377,7 @@ export function createAccount({ api, onChange, navigate }) {
           const score = readiness({ answers: payload }) ?? 0;
           const summaryText =
             score >= 80
-              ? '你的領養準備相當充分，可立即查看符合偏好的待領養貓狗。'
+              ? '你的領養準備相當充分，可前往探索，了解心儀動物的需要。'
               : score >= 50
                 ? '大部分照顧條件已有規劃，建議再核對尚在考慮中的細節。'
                 : '建議先閱讀首頁「領養前必讀」，做好居家與預算準備再申請。';
@@ -392,10 +394,10 @@ export function createAccount({ api, onChange, navigate }) {
           }
           resultCard.append(resultTitle, scoreNode, summaryNode, prefWrap);
 
-          const savePrompt = el('p', 'wfa-intro', '登入以保存配對結果，並自動為你篩選合適的香港待領養貓狗。');
+          const savePrompt = el('p', 'wfa-intro', '你可以直接前往探索，也可以登入保存這次的自評分數和偏好。');
           const resultActions = el('div', 'wfa-result-actions');
           const loginSave = button(
-            '登入以保存配對結果',
+            '登入以保存自評結果',
             () => finish({ saveAfterLogin: true, payload }),
             'wfa-button-main',
           );
@@ -405,7 +407,7 @@ export function createAccount({ api, onChange, navigate }) {
               step = 0;
               render(true);
             }),
-            button('暫不登入', () => finish()),
+            exploreButton(payload, finish),
           );
           resultActions.append(loginSave, subActions);
           content.replaceChildren(resultCard, savePrompt, error, resultActions);
@@ -474,7 +476,7 @@ export function createAccount({ api, onChange, navigate }) {
           const tip = el(
             'p',
             'wfa-intro',
-            user ? '用於篩選名錄中的相符動物。' : '無需先登入，完成後可即時查看準備度分數。',
+            '完成後可依所選物種前往探索，體型偏好會記在自評中。',
           );
           content.replaceChildren(headRow, progress, question, tip, preferences, error, actions);
           if (moveFocus) question.focus();
@@ -559,7 +561,7 @@ export function createAccount({ api, onChange, navigate }) {
       .then(async outcome => {
         if (!outcome?.saveAfterLogin) return outcome;
         const loggedIn = await openLogin({
-          reason: '保存配對結果',
+          reason: '保存自評結果',
           onboarding: false,
           allowGuest: false,
         });
@@ -626,7 +628,7 @@ export function createAccount({ api, onChange, navigate }) {
       const loc = el('p', 'profile-meta');
       const pinWrap = el('span');
       pinWrap.innerHTML = SVGS.pin;
-      loc.append(pinWrap.firstElementChild, el('span', '', '登入以保存收藏與配對'));
+      loc.append(pinWrap.firstElementChild, el('span', '', '登入以保存收藏與自評結果'));
       identity.append(loc);
 
       const loginBtn = button('登入', () => openLogin(), 'wfa-button-main');
@@ -646,17 +648,18 @@ export function createAccount({ api, onChange, navigate }) {
           'p',
           '',
           draftScore !== null
-            ? '已完成自評，點此登入以保存配對結果'
+            ? '已完成自評，可查看結果或登入保存'
             : '訪客可直接填寫 6 題，完成後再選擇登入保存',
         ),
       );
       const ctaSpan = el('span', 'match-archive-cta');
       const arrowWrap = el('span');
       arrowWrap.innerHTML = SVGS.arrow;
-      ctaSpan.append(el('span', '', draftScore !== null ? '保存' : '開始'), arrowWrap.firstElementChild);
+      ctaSpan.append(el('span', '', draftScore !== null ? '查看' : '開始'), arrowWrap.firstElementChild);
       archiveBtn.append(iconBox, copyBox, ctaSpan);
 
       stack.append(profileCard, archiveBtn);
+      if (draftScore !== null) stack.append(exploreButton(quizDraft));
       accountView.replaceChildren(stack);
       logoutView?.replaceChildren();
       return;
@@ -679,12 +682,10 @@ export function createAccount({ api, onChange, navigate }) {
 
     const score = readiness(user.questionnaire);
     const favCount = Array.isArray(user.favorites) ? user.favorites.length : 0;
-    const likeCount = Array.isArray(user.likes) ? user.likes.length : 0;
 
     const statsRow = el('div', 'profile-stats');
     for (const [val, labelText] of [
       [String(favCount), '收藏'],
-      [String(likeCount), '點讚'],
       [score === null ? '待測' : `${score}%`, '準備度'],
     ]) {
       const cell = el('div', 'profile-stat-item');
@@ -701,7 +702,7 @@ export function createAccount({ api, onChange, navigate }) {
     const copyBox = el('span', 'match-archive-copy');
     copyBox.append(
       el('strong', '', '領養準備度自評'),
-      el('p', '', score === null ? '6 題評估並配對合適貓狗' : `準備度 ${score}% · 點擊更新偏好`),
+      el('p', '', score === null ? '透過 6 題檢視照顧準備，設定領養偏好' : `準備度 ${score}% · 點擊更新偏好`),
     );
     const ctaSpan = el('span', score === null ? 'match-archive-cta is-primary' : 'match-archive-cta');
     const arrowWrap = el('span');
@@ -710,6 +711,7 @@ export function createAccount({ api, onChange, navigate }) {
     archiveBtn.append(iconBox, copyBox, ctaSpan);
 
     stack.append(profileCard, archiveBtn);
+    if (score !== null) stack.append(exploreButton(user.questionnaire.answers));
 
     const issue = el('p', 'wfa-message');
     issue.setAttribute('role', 'alert');

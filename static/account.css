@@ -323,7 +323,7 @@
 }
 .wfa-preferences { display: grid; gap: 12px; margin: 0 0 18px; }
 
-/* Figma Make User Profile Card + Match Archive Card on #saved */
+/* Account profile and readiness assessment */
 .wfa-profile-stack {
   display: grid;
   gap: 14px;
@@ -393,9 +393,15 @@
   padding-top: 12px;
   border-top: 1px solid rgba(138, 102, 76, 0.14);
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   text-align: center;
+}
+.wfa-profile-stack > .wfa-explore {
+  justify-self: end;
+  min-height: 44px;
+  padding: .3rem .75rem;
+  color: var(--app-accent);
 }
 .profile-stat-item {
   padding: 4px 2px;
@@ -485,6 +491,16 @@
   box-shadow: 0 6px 14px -6px rgba(175, 72, 20, 0.44);
 }
 .match-archive-cta svg { width: 14px; height: 14px; }
+
+@media (orientation: portrait) and (max-height: 740px) {
+  .wfa-profile-stack { gap: 6px; }
+  .user-profile-card { padding: 12px 14px; }
+  .user-avatar { width: 44px; height: 44px; border-radius: 14px; }
+  .profile-stats { margin-top: 8px; padding-top: 6px; }
+  .profile-stat-item { padding-block: 1px; }
+  .match-archive-card { min-height: 56px; padding: 9px 12px; gap: 8px; grid-template-columns: 34px minmax(0, 1fr) auto; }
+  .match-archive-icon { width: 34px; height: 34px; }
+}
 
 .wfa-logout {
   color: var(--app-accent);

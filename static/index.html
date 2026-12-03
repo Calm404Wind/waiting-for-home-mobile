@@ -13,12 +13,12 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="/static/icon-192.png">
-  <link rel="stylesheet" href="/static/app.css?v=36">
-  <link rel="modulepreload" href="/static/dom.js?v=36">
-  <link rel="modulepreload" href="/static/account.js?v=36">
-  <link rel="modulepreload" href="/static/icons.js?v=36">
-  <link rel="modulepreload" href="/static/learn.js?v=36">
-  <script type="module" src="/static/mobile.js?v=36"></script>
+  <link rel="stylesheet" href="/static/app.css?v=37">
+  <link rel="modulepreload" href="/static/dom.js?v=37">
+  <link rel="modulepreload" href="/static/account.js?v=37">
+  <link rel="modulepreload" href="/static/icons.js?v=37">
+  <link rel="modulepreload" href="/static/learn.js?v=37">
+  <script type="module" src="/static/mobile.js?v=37"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" media="print" onload="this.onload=null;this.media='all'" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&amp;display=swap">
@@ -73,10 +73,10 @@
         <a href="#home" data-screen="home">首頁</a>
         <a href="#discover" data-screen="discover">滑動探索</a>
         <a href="#insights" data-screen="insights">領養數據</a>
-        <a href="#saved" data-screen="saved">我的檔案</a>
+        <a href="#account" data-screen="account">我的帳戶</a>
       </nav>
 
-      <a href="#saved" class="app-bookmarks" aria-label="我的收藏">
+      <a href="#saved" data-screen="saved" class="app-bookmarks" aria-label="我的收藏">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M6.5 3.5h11v17L12 17l-5.5 3.5Z"></path>
         </svg>
@@ -246,7 +246,15 @@
       </section>
 
       <section id="saved" class="app-screen saved-screen" aria-labelledby="saved-heading" hidden>
-        <div class="screen-title sr-only"><h1 id="saved-heading">我的檔案</h1></div>
+        <header class="screen-title">
+          <h1 id="saved-heading">我的收藏</h1>
+          <p id="saved-count-note" class="source-note"></p>
+        </header>
+        <div id="saved-list" aria-live="polite"></div>
+      </section>
+
+      <section id="account" class="app-screen account-screen" aria-labelledby="account-heading" hidden>
+        <div class="screen-title sr-only"><h1 id="account-heading">我的帳戶</h1></div>
         <div id="account-root"></div>
 
         <section class="profile-quick-section" aria-labelledby="quick-nav-heading">
@@ -254,17 +262,13 @@
             <h2 id="quick-nav-heading">常用功能</h2>
           </div>
           <div class="quick-links-grid">
-            <a href="#discover" class="quick-link-item">
+            <a href="#saved" class="quick-link-item">
               <span class="feature-icon feature-orange" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="currentColor">
-                  <ellipse cx="12" cy="15.3" rx="5.2" ry="4.3"></ellipse>
-                  <ellipse cx="5.5" cy="10" rx="2.1" ry="2.7"></ellipse>
-                  <ellipse cx="18.5" cy="10" rx="2.1" ry="2.7"></ellipse>
-                  <ellipse cx="9.2" cy="5.7" rx="2" ry="2.6"></ellipse>
-                  <ellipse cx="14.8" cy="5.7" rx="2" ry="2.6"></ellipse>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M6.5 3.5h11v17L12 17l-5.5 3.5Z"></path>
                 </svg>
               </span>
-              <strong>探索檔案</strong>
+              <strong>我的收藏</strong>
             </a>
             <button type="button" id="saved-guide-btn" class="quick-link-item">
               <span class="feature-icon feature-amber" aria-hidden="true">
@@ -275,15 +279,6 @@
               </span>
               <strong>領養流程</strong>
             </button>
-            <a href="#insights?tab=map" class="quick-link-item">
-              <span class="feature-icon feature-teal" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 21s6-5.2 6-11a6 6 0 1 0-12 0c0 5.8 6 11 6 11Z"></path>
-                  <circle cx="12" cy="10" r="2"></circle>
-                </svg>
-              </span>
-              <strong>中心地圖</strong>
-            </a>
             <a href="#privacy-policy" class="quick-link-item">
               <span class="feature-icon feature-rose" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -294,19 +289,6 @@
               <strong>資料與隱私</strong>
             </a>
           </div>
-        </section>
-
-        <div class="profile-section-heading saved-heading-row">
-          <h2 class="saved-subhead">我的收藏</h2>
-        </div>
-        <div id="saved-list" aria-live="polite"></div>
-
-        <section id="matches-root" aria-live="polite" hidden>
-          <div class="profile-section-heading saved-heading-row">
-            <h2 class="saved-subhead">推薦配對</h2>
-          </div>
-          <p id="matches-note" class="source-note"></p>
-          <div id="matches-list"></div>
         </section>
 
         <aside class="install-box" id="install-box">
@@ -327,7 +309,7 @@
       </section>
 
       <section id="privacy-policy" class="app-screen privacy-screen" aria-labelledby="privacy-heading" hidden>
-        <a id="privacy-back" href="#saved" class="privacy-back">‹ 返回</a>
+        <a id="privacy-back" href="#account" class="privacy-back">‹ 返回</a>
         <div class="privacy-hero">
           <h1 id="privacy-heading">資料與隱私</h1>
           <p class="privacy-lead">整理全港公開救援機構領養名錄；正式申請均由各機構官網直接處理。</p>
@@ -337,7 +319,7 @@
           <section class="privacy-card">
             <span class="privacy-index">01</span>
             <h2>本機 Demo 帳戶</h2>
-            <p>收藏、點讚與問卷僅儲存在本服務端供體驗使用；Google 與 Apple 模擬登入不會連接個人帳號。</p>
+            <p>收藏與問卷結果僅儲存在本服務端供體驗使用。Google 與 Apple 模擬登入不會連接個人帳號。</p>
           </section>
 
           <section class="privacy-card">
@@ -394,7 +376,7 @@
         </span>
         <span class="nav-label">數據</span>
       </a>
-      <a href="#saved" data-screen="saved">
+      <a href="#account" data-screen="account">
         <span class="nav-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="8" r="4"></circle>
