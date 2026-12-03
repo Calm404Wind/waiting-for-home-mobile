@@ -1,5 +1,5 @@
-import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=35';
-import { ICONS } from './icons.js?v=35';
+import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=36';
+import { ICONS } from './icons.js?v=36';
 
 const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗']];
 const number = new Intl.NumberFormat('zh-HK');

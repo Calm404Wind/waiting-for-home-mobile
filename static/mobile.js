@@ -1,7 +1,7 @@
-import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=35';
-import { createAccount } from './account.js?v=35';
-import { ICONS } from './icons.js?v=35';
-import { mountArticles, openGuide } from './learn.js?v=35';
+import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=36';
+import { createAccount } from './account.js?v=36';
+import { ICONS } from './icons.js?v=36';
+import { mountArticles, openGuide } from './learn.js?v=36';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;

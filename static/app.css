@@ -391,6 +391,7 @@ a { color: inherit; }
   text-align: left;
 }
 .hero-photo-caption svg { display: block; width: 13px; height: 13px; }
+.hero-photo.is-cat .hero-photo-caption { padding-right: 36%; }
 .hero-pet-name {
   white-space: nowrap;
   overflow: hidden;

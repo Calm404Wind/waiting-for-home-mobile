@@ -1,5 +1,5 @@
-import { ASSET_VERSION, el as makeElement, ensureStylesheet } from './dom.js?v=35';
-import { ICONS } from './icons.js?v=35';
+import { ASSET_VERSION, el as makeElement, ensureStylesheet } from './dom.js?v=36';
+import { ICONS } from './icons.js?v=36';
 
 let qrModulePromise = null;
 function loadQrCode() {
