@@ -29,7 +29,7 @@
   margin-bottom: 2px !important;
 }
 .swipe-heading h1 {
-  font-family: var(--app-display, 'Noto Serif TC', Georgia, serif);
+  font-family: var(--app-display, 'Noto Sans TC', 'PingFang HK', sans-serif);
   font-size: clamp(1.42rem, 5.2vw, 1.78rem);
   font-weight: 900;
   letter-spacing: -.02em;
@@ -378,7 +378,7 @@
   overflow: hidden;
 }
 .pet-title-main h2 {
-  font-family: var(--app-display, 'Noto Serif TC', Georgia, serif);
+  font-family: var(--app-display, 'Noto Sans TC', 'PingFang HK', sans-serif);
   font-size: 1.24rem;
   font-weight: 900;
   line-height: 1.18;
@@ -592,7 +592,7 @@
   box-shadow: 0 8px 24px rgba(112, 78, 55, .07);
 }
 .swipe-empty h2 {
-  font-family: var(--app-display, 'Noto Serif TC', Georgia, serif);
+  font-family: var(--app-display, 'Noto Sans TC', 'PingFang HK', sans-serif);
   font-size: 1.3rem;
 }
 .swipe-empty p {
@@ -720,7 +720,7 @@
 }
 .swipe-grid-title h3 {
   margin: 0;
-  font-family: var(--app-display, 'Noto Serif TC', Georgia, serif);
+  font-family: var(--app-display, 'Noto Sans TC', 'PingFang HK', sans-serif);
   font-size: .98rem;
   font-weight: 900;
   line-height: 1.25;

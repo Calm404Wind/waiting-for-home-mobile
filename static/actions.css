@@ -40,7 +40,7 @@
 }
 .pet-action-head h2 {
   margin: 0;
-  font-family: var(--app-display, 'Noto Serif TC', Georgia, serif);
+  font-family: var(--app-display, 'Noto Sans TC', 'PingFang HK', sans-serif);
   font-size: 1.18rem;
   font-weight: 900;
 }
@@ -131,7 +131,7 @@
 }
 .pet-share-meta h3 {
   margin: 0 0 4px;
-  font-family: var(--app-display, 'Noto Serif TC', Georgia, serif);
+  font-family: var(--app-display, 'Noto Sans TC', 'PingFang HK', sans-serif);
   font-size: clamp(1.35rem, 5.5vw, 1.7rem);
   font-weight: 900;
   color: var(--app-ink);

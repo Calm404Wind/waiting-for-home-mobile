@@ -1,6 +1,6 @@
-import { el as element, ensureStylesheet, previewPhotoUrl } from './dom.js?v=33';
-import { ICONS } from './icons.js?v=33';
-import { elapsedSummary } from './wait-labels.js?v=33';
+import { el as element, ensureStylesheet, previewPhotoUrl } from './dom.js?v=34';
+import { ICONS } from './icons.js?v=34';
+import { elapsedSummary } from './wait-labels.js?v=34';
 
 
 const SPECIES = { cat: '貓', dog: '狗' };

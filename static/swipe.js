@@ -1,5 +1,5 @@
-import { el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=33';
-import { ICONS } from './icons.js?v=33';
+import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=34';
+import { ICONS } from './icons.js?v=34';
 
 const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗'], ['other', '其他']];
 const number = new Intl.NumberFormat('zh-HK');
@@ -219,17 +219,16 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
         photoBox.insertBefore(entry.image, cover);
       }
       cover.classList.toggle('swipe-image-ready', entry.state === 'ready');
-      if (entry.state === 'error') {
-        cover.querySelector('.swipe-cover-label').textContent = '相片暫時未能載入';
-        if (!photoBox.querySelector('.swipe-photo-retry')) {
-          const retry = button('重試相片', 'swipe-photo-retry', () => {
-            forgetCover(current, entry);
-            retry.remove();
-            cover.querySelector('.swipe-cover-label').textContent = '相片載入中…';
-            updateCovers();
-          });
-          photoBox.append(retry);
-        }
+      if (entry.state === 'error' && !photoBox.querySelector('.swipe-photo-retry')) {
+        const failure = el('span', 'swipe-cover-label', '相片暫時未能載入');
+        cover.querySelector('.wfh-pet-loader').replaceWith(failure);
+        const retry = button('重試相片', 'swipe-photo-retry', () => {
+          forgetCover(current, entry);
+          retry.remove();
+          failure.replaceWith(createPetLoader(item.species, '相片載入中…'));
+          updateCovers();
+        });
+        photoBox.append(retry);
       }
     }
     const gap = upcoming.findIndex(url => covers.get(url)?.state !== 'ready');
@@ -579,10 +578,14 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     savedTag.hidden = !isSaved(item.id);
     photoBox.append(savedTag);
     const cover = el('div', 'swipe-cover');
-    const pawHolder = el('span');
-    pawHolder.innerHTML = ICONS.paw;
     const photo = previewPhotoUrl(item.photo_url, 'swipe');
-    cover.append(pawHolder, el('span', 'swipe-cover-label', photo ? '相片載入中…' : '暫無機構相片'));
+    if (photo) {
+      cover.append(createPetLoader(item.species, '相片載入中…'));
+    } else {
+      const pawHolder = el('span');
+      pawHolder.innerHTML = ICONS.paw;
+      cover.append(pawHolder, el('span', 'swipe-cover-label', '暫無機構相片'));
+    }
     const preview = embeddedCover(item);
     if (preview) {
       const image = el('img', 'swipe-inline-preview');
@@ -788,8 +791,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
 
   function renderSkeleton() {
     const skel = el('div');
-    skel.setAttribute('role', 'status');
-    skel.setAttribute('aria-label', '正在載入機構名錄');
+    skel.append(createPetLoader(species));
     if (viewMode === 'grid') {
       const grid = el('div', 'swipe-grid');
       for (let i = 0; i < 4; i += 1) grid.append(el('div', 'swipe-skel-grid-item'));

@@ -1,6 +1,6 @@
-import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=33';
-import { createAccount } from './account.js?v=33';
-import { mountArticles, openGuide } from './learn.js?v=33';
+import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=34';
+import { createAccount } from './account.js?v=34';
+import { mountArticles, openGuide } from './learn.js?v=34';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
@@ -361,9 +361,8 @@ const openProfile = async (id, { fromDeepLink = false } = {}) => {
 
 function buildModuleSkeleton(kind) {
   const wrap = newText('div', '', 'wfh-module-skeleton');
-  wrap.setAttribute('role', 'status');
-  wrap.setAttribute('aria-label', kind === 'discover' ? '正在載入探索頁面' : '正在載入數據看板');
   wrap.append(
+    createPetLoader('', kind === 'discover' ? '正在載入探索頁面…' : '正在載入領養數據…'),
     newText('div', '', 'wfh-skel-bar wfh-skel-head'),
     newText('div', '', kind === 'discover' ? 'wfh-skel-card wfh-skel-tall' : 'wfh-skel-card'),
   );

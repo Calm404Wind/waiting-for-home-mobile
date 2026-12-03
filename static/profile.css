@@ -36,9 +36,9 @@ body:has(> .animal-sheet[open]) { overflow:hidden; }
 .as-gallery-footer a { padding:9px 0; }
 .as-gallery-links { display:flex; flex-wrap:wrap; gap:0 12px; }
 .as-card { padding:18px 20px; margin-bottom:14px; background:var(--app-surface-solid); border:1px solid var(--app-border-subtle); border-radius:22px; overflow-wrap:anywhere; box-shadow:none; }
-.as-card h2,.as-card h3 { margin:0; line-height:1.2; font-family:var(--app-display,'Noto Serif TC',Georgia,serif); }
+.as-card h2,.as-card h3 { margin:0; line-height:1.2; font-family:var(--app-display, 'Noto Sans TC', 'PingFang HK', sans-serif); }
 .as-card h3 { font-size:1.12rem; font-weight:900; }
-.as-name { margin-top:6px!important; font-size:clamp(1.9rem,8.2vw,2.5rem); font-weight:900; letter-spacing:-.02em; font-family:var(--app-display,'Noto Serif TC',Georgia,serif); }
+.as-name { margin-top:6px!important; font-size:clamp(1.9rem,8.2vw,2.5rem); font-weight:900; letter-spacing:-.02em; font-family:var(--app-display, 'Noto Sans TC', 'PingFang HK', sans-serif); }
 .as-subtitle,.as-note,.as-description { color:var(--as-muted); margin:8px 0 0; font-size:.92rem; line-height:1.68; }
 .as-description { color:var(--as-ink); font-size:.94rem; line-height:1.74; }
 .as-story-body { display:grid; gap:10px; margin-top:10px; }

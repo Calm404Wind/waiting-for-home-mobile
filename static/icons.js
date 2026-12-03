@@ -1,7 +1,39 @@
 export const ICONS = Object.freeze({
   paw: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><ellipse cx="12" cy="15.3" rx="5.2" ry="4.3"/><ellipse cx="5.5" cy="10" rx="2.1" ry="2.7"/><ellipse cx="18.5" cy="10" rx="2.1" ry="2.7"/><ellipse cx="9.2" cy="5.7" rx="2" ry="2.6"/><ellipse cx="14.8" cy="5.7" rx="2" ry="2.6"/></svg>',
-  cat: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5.2 3.4c-.5-.3-1.2.1-1.2.7v6.6C4 16 7.5 20 12 20s8-4 8-9.3V4.1c0-.6-.7-1-1.2-.7L15.1 6a9.6 9.6 0 0 0-6.2 0L5.2 3.4Z"/><circle cx="9.2" cy="12" r="1.25" fill="#fffdf9"/><circle cx="14.8" cy="12" r="1.25" fill="#fffdf9"/><path d="M12 14.8 10.7 13.5h2.6L12 14.8Z" fill="#fffdf9"/></svg>',
-  dog: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5.6 5.4c-1.8.8-3 3.2-2.7 6.3.2 1.7 1.3 2.5 2.4 2.1.4-.1.7-.4.9-.8.6 3.9 3 6.5 5.8 6.5s5.2-2.6 5.8-6.5c.2.4.5.7.9.8 1.1.4 2.2-.4 2.4-2.1.3-3.1-.9-5.5-2.7-6.3-1-.4-2.1-.1-2.8.6a8.6 8.6 0 0 0-7.2 0c-.7-.7-1.8-1-2.8-.6Z"/><circle cx="9.5" cy="11.2" r="1.2" fill="#fffdf9"/><circle cx="14.5" cy="11.2" r="1.2" fill="#fffdf9"/><ellipse cx="12" cy="14.3" rx="1.8" ry="1.25" fill="#fffdf9"/></svg>',
+  cat: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+      <path stroke-width="1.7" d="M4.8 10.3 4.4 4.1l5 3a11.4 11.4 0 0 1 5.5-.1L19.5 4l-.2 6.4c.8 1 .9 2.2.8 3.6-.3 4-3.9 6.4-8.1 6.4-4.5 0-7.9-2.6-8.1-6.4-.1-1.4.2-2.7.9-3.7Z"/>
+      <path stroke-width="1.45" d="m1.5 12.7 4.7 1m-4.3 3.1 4.5-1.3m11.5-1.8 4.5-1.3m-4.6 3.2 4.5.9"/>
+    </g>
+    <g fill="currentColor">
+      <circle cx="8.9" cy="12.1" r="1.05"/><circle cx="15.1" cy="12.1" r="1.05"/>
+      <path d="M10.3 14.6c-.2-.3 0-.6.4-.6h2.6c.4 0 .6.3.4.6l-1.3 1.5c-.2.2-.6.2-.8 0Z"/>
+    </g>
+  </svg>`,
+  dog: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <g stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M7.3 6.4a8.4 8.4 0 0 1 9.4-.2M5.9 12.8c-.2 3.7 1.3 5.8 4.4 6.5m3.4 0c3-.6 4.7-2.7 4.5-6.5"/>
+      <path d="M6.9 5.1C4.8 4.8 2.4 8.4 2.1 11.3c-.4 2.8 1.2 3.9 2.8 2.1 1.5-1.7 2.5-4.8 2.7-7 0-.7-.2-1.2-.7-1.3Zm10.2-.2c2.2 0 4.4 3.6 4.8 6.4.3 2.8-1.3 3.8-2.8 2.1-1.6-1.8-2.6-4.9-2.8-7.1 0-.7.3-1.2.8-1.4Z" fill="currentColor" stroke-width=".85"/>
+      <path d="M10.2 17.6v1.7c0 2.4 3.6 2.4 3.6 0v-1.7"/>
+    </g>
+    <g fill="currentColor">
+      <circle cx="9.1" cy="11.3" r="1.05"/><circle cx="14.9" cy="11.3" r="1.05"/>
+      <ellipse cx="12" cy="14.7" rx="2" ry="1.45"/>
+    </g>
+  </svg>`,
+  doublePaw: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <g transform="translate(2 11) rotate(-12 5 5)"><path d="M1.8 7.5c0-1 1-1.6 1.6-2.6.8-1.2 2.3-1.3 3.1-.1C7.2 5.8 8.3 6.4 8.3 7.5c0 1.4-1.2 2.1-2.5 1.7a2.6 2.6 0 0 0-1.5 0C3 9.6 1.8 8.9 1.8 7.5Z"/><ellipse cx="1.35" cy="4.2" rx="1" ry="1.4"/><ellipse cx="3.8" cy="1.9" rx="1.05" ry="1.5"/><ellipse cx="6.5" cy="1.8" rx="1.05" ry="1.5"/><ellipse cx="8.9" cy="4" rx="1" ry="1.4"/></g>
+    <g transform="translate(12 2) rotate(12 5 5)"><path d="M1.8 7.5c0-1 1-1.6 1.6-2.6.8-1.2 2.3-1.3 3.1-.1C7.2 5.8 8.3 6.4 8.3 7.5c0 1.4-1.2 2.1-2.5 1.7a2.6 2.6 0 0 0-1.5 0C3 9.6 1.8 8.9 1.8 7.5Z"/><ellipse cx="1.35" cy="4.2" rx="1" ry="1.4"/><ellipse cx="3.8" cy="1.9" rx="1.05" ry="1.5"/><ellipse cx="6.5" cy="1.8" rx="1.05" ry="1.5"/><ellipse cx="8.9" cy="4" rx="1" ry="1.4"/></g>
+  </svg>`,
+  brandLogo: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M2 10c4.3-1.4 6.5-6.7 10-6.7s5.7 5.3 10 6.7M3.5 14.6c.7 4.1 4 6.5 8.4 6.5s7.8-2.5 8.6-6.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <g fill="currentColor">
+      <path d="M8.4 15.8c0-1 .8-1.4 1.4-2.2.6-.9 1-1.6 2.2-1.6s1.6.7 2.2 1.6c.6.8 1.4 1.2 1.4 2.2 0 1.4-1.3 2-2.5 1.6a3.5 3.5 0 0 0-2.2 0c-1.2.4-2.5-.2-2.5-1.6Z"/>
+      <ellipse cx="7.5" cy="11.9" rx="1" ry="1.4" transform="rotate(-28 7.5 11.9)"/>
+      <ellipse cx="10.3" cy="9.4" rx="1.1" ry="1.5"/><ellipse cx="13.7" cy="9.4" rx="1.1" ry="1.5"/>
+      <ellipse cx="16.5" cy="11.9" rx="1" ry="1.4" transform="rotate(28 16.5 11.9)"/>
+    </g>
+  </svg>`,
   bookmark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3.5h11v17L12 17l-5.5 3.5Z"/></svg>',
   heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 5.8c-2.1-2.2-5.6-2.2-7.7 0L12 6.9l-1.1-1.1a5.3 5.3 0 0 0-7.7 0 5.7 5.7 0 0 0 0 7.9L12 22l8.8-8.3a5.7 5.7 0 0 0 0-7.9Z"/></svg>',
   share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/></svg>',

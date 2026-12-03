@@ -1,6 +1,6 @@
-import { ASSET_VERSION, el as node, ensureStylesheet, makeButton, previewPhotoUrl } from './dom.js?v=33';
-import { ICONS } from './icons.js?v=33';
-import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=33';
+import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, makeButton, previewPhotoUrl } from './dom.js?v=34';
+import { ICONS } from './icons.js?v=34';
+import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=34';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const numberFormat = new Intl.NumberFormat('zh-HK');
@@ -1462,8 +1462,7 @@ export function mountInsights(root, {api, openProfile, initialDashboard}) {
 
   function buildInsightsSkeleton(withSummary = true) {
     const skel = node('div', 'mi-skeleton');
-    skel.setAttribute('role', 'status');
-    skel.setAttribute('aria-label', '正在讀取圖表資料');
+    skel.append(createPetLoader(species, '正在整理領養數據…'));
     if (withSummary) {
       const sum = node('div', 'mi-summary');
       sum.append(node('div', 'mi-skel-stat'), node('div', 'mi-skel-stat'));
