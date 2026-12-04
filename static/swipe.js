@@ -1,6 +1,6 @@
-import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=40.1';
-import { ICONS } from './icons.js?v=40.1';
-import { elapsedLabel } from './wait-labels.js?v=40.1';
+import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=40.2';
+import { ICONS } from './icons.js?v=40.2';
+import { elapsedLabel } from './wait-labels.js?v=40.2';
 
 const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗']];
 const STORY_AFTER_PETS = 8;
@@ -92,6 +92,7 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
   try {
     if (sessionStorage.getItem(SWIPE_VIEW_MODE_KEY) === 'grid') viewMode = 'grid';
   } catch {}
+  let savedViewMode = viewMode;
 
   const modeSwitch = el('div', 'swipe-mode-switch');
   modeSwitch.setAttribute('role', 'group');
@@ -281,19 +282,24 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     }
   }
 
-  function setViewMode(nextMode) {
-    if (nextMode !== 'deck' && nextMode !== 'grid') return;
-    if (viewMode === nextMode) return;
+  function applyViewMode(nextMode) {
     viewMode = nextMode;
-    try {
-      sessionStorage.setItem(SWIPE_VIEW_MODE_KEY, viewMode);
-    } catch {}
     syncModeButtons();
     if (viewMode === 'grid') {
       showingStoryInterstitial = false;
       hideUndoToast();
     }
     else if (!seedRelease && nextIndex >= items.length && items.length > 0) nextIndex = items.length - 1;
+  }
+
+  function setViewMode(nextMode) {
+    if (nextMode !== 'deck' && nextMode !== 'grid') return;
+    if (savedViewMode !== nextMode) {
+      savedViewMode = nextMode;
+      try { sessionStorage.setItem(SWIPE_VIEW_MODE_KEY, savedViewMode); } catch {}
+    }
+    if (viewMode === nextMode) return;
+    applyViewMode(nextMode);
     announced.textContent = viewMode === 'grid' ? '已切換至網格列表模式' : '已切換至滑卡模式';
     render();
   }
@@ -363,19 +369,23 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     const focusId = route.focusId || '';
     const resumeHash = storyReturnHash;
     storyReturnHash = '';
-    if (!focusId && resumeHash && !route.centreId && !route.species && location.hash === '#discover') {
-      // The bottom tab has no filters in its href. Resume the deck that opened the story.
-      history.replaceState(history.state, '', resumeHash);
-      return;
-    }
     const centre = !focusId && route.centreId || '';
     const selected = !focusId && ['cat', 'dog'].includes(route.species) ? route.species : '';
-    if (!first && !focusId && centre === routeCentre && selected === routeSpecies) return;
     if (focusId) {
-      // This entrance opens one card without changing the user's saved browsing mode.
-      viewMode = 'deck';
-      syncModeButtons();
+      applyViewMode('deck');
       plainSettings = { species: '', query: '', searchOpen: false };
+    } else {
+      const refresh = originContext !== null || viewMode !== savedViewMode;
+      originContext = null;
+      originBar.hidden = true;
+      if (viewMode !== savedViewMode) applyViewMode(savedViewMode);
+      const resumeStory = resumeHash && !centre && !selected && location.hash === '#discover';
+      if (resumeStory || (!first && centre === routeCentre && selected === routeSpecies)) {
+        // A return from a story keeps the deck and filters that opened it.
+        if (resumeStory) history.replaceState(history.state, '', resumeHash);
+        if (refresh) render();
+        return;
+      }
     }
     if (centre && !routeCentre) {
       plainSettings = { species, query: search.value.trim(), searchOpen: !searchLabel.hidden };
@@ -400,6 +410,7 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     animateFocusArrival = Boolean(pinnedFocusId);
     originContext = null;
     if (focusRoute?.fromTab === 'outliers') {
+      storyInterstitialShown = true;
       const params = new URLSearchParams({ tab: 'outliers' });
       if (focusRoute.returnSpecies) params.set('species', focusRoute.returnSpecies);
       originContext = { focusedId: pinnedFocusId, name: '', returnSpecies: focusRoute.returnSpecies, returnHash: '#insights?' + params };
@@ -500,8 +511,9 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
         if (disposed || active !== requestId) return;
         if (detail.status === 'rejected' && detail.reason?.status === 401) throw detail.reason;
         if (page.status === 'rejected' && page.reason?.status === 401) throw page.reason;
-        const row = page.value?.items.find(item => item.id === pinnedFocusId);
-        const focused = detail.value || row;
+        const row = page.status === 'fulfilled' ? page.value?.items.find(item => item.id === pinnedFocusId) : null;
+        const detailItem = detail.status === 'fulfilled' ? detail.value : null;
+        const focused = detailItem && row ? { ...row, ...detailItem } : (detailItem || row);
         if (focused?.id !== pinnedFocusId || (focused.status && focused.status !== 'listed')) {
           throw new Error('暫時無法顯示所選毛孩的待領養檔案。');
         }
@@ -987,7 +999,8 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
 
   function renderGrid() {
     actionDock.hidden = true;
-    progress.textContent = items.length ? `已顯示 ${number.format(items.length)} / ${number.format(total)} 則` : '';
+    const renderLimit = items.length < total && items.length % 2 === 1 ? items.length - 1 : items.length;
+    progress.textContent = renderLimit && total ? `已顯示 ${number.format(renderLimit)} / ${number.format(total)} 則` : '';
     progress.hidden = !progress.textContent;
 
     if (!items.length) {
@@ -1006,15 +1019,15 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
       area.replaceChildren(gridContainer, gridFooter);
     }
 
-    for (let idx = gridRenderedCount; idx < items.length; idx += 1) {
+    for (let idx = gridRenderedCount; idx < renderLimit; idx += 1) {
       gridContainer.append(gridCardFor(items[idx], idx));
     }
-    gridRenderedCount = items.length;
+    gridRenderedCount = renderLimit;
 
     disconnectObserver();
     gridFooter.replaceChildren();
-    if (items.length < total) {
-      const remaining = total - items.length;
+    if (renderLimit < total) {
+      const remaining = total - renderLimit;
       const moreBtn = button(
         busy ? '正在載入更多檔案…' : `載入更多（尚有 ${number.format(remaining)} 則）`,
         'swipe-load-more',
@@ -1050,7 +1063,7 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
       originText.textContent = text;
       originText.title = text;
     }
-    pageIssue.hidden = !((seedRelease || pinnedFocusId && !currentPage) && error && !busy && viewMode === 'deck' && items[nextIndex]);
+    pageIssue.hidden = !((seedRelease || pinnedFocusId && !currentPage) && error && !busy && (viewMode === 'grid' ? items.length : items[nextIndex]));
     if (viewMode !== 'deck') updateCovers();
     if (viewMode === 'grid' && renderGrid()) {
       return;
@@ -1062,6 +1075,7 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
 
     const item = viewMode === 'deck' ? items[nextIndex] : null;
     if (showingStoryInterstitial && item) {
+      originBar.hidden = true;
       actionDock.hidden = true;
       progress.hidden = true;
       showStoryCard();

@@ -36,6 +36,12 @@ OBS = {'_id': 1, 'listing_id': 1, 'organisation_id': 1, 'snapshot_date': 1, 'nam
        'adoption_status': 1, 'status_raw': 1, 'age_range_years': 1, 'birth_date_evidence': 1,
        'source_values_raw.age_raw': 1, 'source_values_raw.description_excerpt': 1, 'breed_raw': 1,
        'sex': 1, 'centre_id': 1, 'source_url': 1}
+WAIT_OBS = {
+    '_id': 1, 'listing_id': 1, 'organisation_id': 1, 'name': 1, 'snapshot_date': 1,
+    'source_url': 1, 'birth_date_evidence': 1, 'eligible_at': 1, 'intake_at': 1,
+    'source_values_raw.source_fields': 1, 'source_values_raw.description_excerpt': 1,
+    'source_values_raw.origin_raw': 1, 'source_values_raw.health_raw': 1,
+}
 MEDIA = {'_id': 1, 'observation_id': 1, 'photo_order': 1, 'role': 1, 'archive_relative_path': 1,
          'source_photo_url': 1, 'publisher_page_url': 1, 'sha256': 1}
 
@@ -553,7 +559,7 @@ class Catalogue:
                             organisation_count=len(self.organisation_options(release)), centre_count=self.db.centres.count_documents({}),
                             hero_pets={'cat': None, 'dog': None}, hero_waiting=None, featured=None,
                             latest_monthly_adoption=latest_monthly_adoption(self.timeline()[0]),
-                            wait_summary=wait_summary(self.db.observations.find(self.query_filter(release), {'source_evidence': 0})))
+                            wait_summary=wait_summary(self.db.observations.find(self.query_filter(release), WAIT_OBS)))
             if self.has_photo_archive():
                 pets = {species: self._hero_pet(release, species) for species in SPECIES}
                 overview.update(hero_pets=pets, hero_waiting=pets['dog'] or pets['cat'])

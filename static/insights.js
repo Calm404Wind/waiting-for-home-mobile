@@ -1,6 +1,6 @@
-import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=40.1';
-import { ICONS } from './icons.js?v=40.1';
-import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=40.1';
+import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=40.2';
+import { ICONS } from './icons.js?v=40.2';
+import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=40.2';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const numberFormat = new Intl.NumberFormat('zh-HK');
@@ -738,6 +738,12 @@ function openStorySheet(item, openProfile, api) {
 function enableWaitRailDrag(rail, outliers, nearestId, onSelect) {
   rail.classList.add('is-draggable');
   let swallowClick = false;
+  let snapTimer;
+  function restoreSnap() {
+    clearTimeout(snapTimer);
+    rail.removeEventListener('scrollend', restoreSnap);
+    rail.classList.remove('is-dragging');
+  }
   rail.addEventListener('dragstart', event => event.preventDefault());
   rail.addEventListener('click', event => {
     if (swallowClick && event.detail > 0) {
@@ -747,6 +753,7 @@ function enableWaitRailDrag(rail, outliers, nearestId, onSelect) {
   }, true);
   rail.addEventListener('pointerdown', down => {
     if (!down.isPrimary) return;
+    restoreSnap();
     swallowClick = false;
     // Touch and trackpad scrolling already support momentum and scroll snap.
     if (down.pointerType !== 'mouse' || down.button !== 0 || rail.scrollWidth <= rail.clientWidth) return;
@@ -781,9 +788,16 @@ function enableWaitRailDrag(rail, outliers, nearestId, onSelect) {
       if (Math.abs(dx) >= 40 && targetId === outliers[startIndex]?.id) {
         targetId = outliers[startIndex - Math.sign(dx)]?.id || targetId;
       }
-      rail.classList.remove('is-dragging');
       if (rail.hasPointerCapture(down.pointerId)) rail.releasePointerCapture(down.pointerId);
-      onSelect(targetId, matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth');
+      const scroll = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+      if (scroll === 'smooth') {
+        // Keep native snap out of the way until our centering scroll settles.
+        rail.addEventListener('scrollend', restoreSnap, {once: true});
+        snapTimer = setTimeout(restoreSnap, 340);
+      } else {
+        restoreSnap();
+      }
+      onSelect(targetId, scroll);
     }
 
     window.addEventListener('pointermove', move, options);
@@ -828,11 +842,8 @@ function waitShowcase(outliers, species, onSelect, onStory) {
     explore.innerHTML = ICONS.paw;
     explore.append('去探索認識牠');
     explore.setAttribute('aria-label', `去探索認識牠：${name}`);
-    explore.addEventListener('click', () => onSelect(item.id, 'instant'));
-    const story = button('mi-wait-story-btn', '查看故事', () => {
-      onSelect(item.id, 'instant');
-      onStory(item);
-    });
+    explore.addEventListener('click', () => onSelect(item.id));
+    const story = button('mi-wait-story-btn', '查看故事', () => onStory(item));
     story.setAttribute('aria-label', `查看故事：${name}`);
     actions.append(explore, story);
     body.append(actions);
@@ -1017,19 +1028,25 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
     else tooltip.hidden = true;
   }
 
-  function highlight(entry, scroll, show = true) {
+  function highlight(entry, {scroll = null, showTooltip = false, syncPicker = false} = {}) {
     selectedOutlierId = entry.item.id;
     for (const [id, mark] of outlierMarks) {
       mark.classList.toggle('is-selected', id === selectedOutlierId);
       mark.setAttribute('aria-pressed', String(id === selectedOutlierId));
     }
-    picker.value = selectedOutlierId;
+    if (syncPicker) picker.value = selectedOutlierId;
     showcase.select(selectedOutlierId, scroll);
-    if (show) { pinned = entry; showTip(entry); }
+    if (showTooltip) {
+      pinned = entry;
+      showTip(entry);
+    } else if (pinned && pinned.item.id !== selectedOutlierId) {
+      hideTip(true);
+    }
   }
   function activate(entry, toggleTip = true) {
     if (entry.item.is_outlier) {
-      highlight(entry, matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth');
+      const scroll = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+      highlight(entry, {scroll, showTooltip: true, syncPicker: true});
     } else {
       picker.value = entry.item.id;
       pinned = toggleTip && pinned === entry ? null : entry;
@@ -1132,7 +1149,7 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
   const byName = [...points].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh-HK', {numeric: true}));
   const byId = new Map(positioned.map(entry => [entry.item.id, entry]));
   const choices = byName.map(item => [item.id, `${item.name} · ${elapsedLabel(item)}`]);
-  const picker = select('mi-select mi-scatter-picker', pickerLabel, [['', pickerLabel], ...choices], selectedOutlierId || '', id => {
+  const picker = select('mi-select mi-scatter-picker', pickerLabel, [['', pickerLabel], ...choices], '', id => {
     const entry = byId.get(id);
     if (entry) activate(entry, false);
     else hideTip(true);
@@ -1141,10 +1158,14 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
   toolbar.append(node('strong', '', '已等待天數'), picker);
   block.append(toolbar, wrap);
   if (outliers.length) {
-    showcase = waitShowcase(outliers, currentSpecies, (id, scroll) => highlight(byId.get(id), scroll),
-      item => openStorySheet(item, openProfile, api));
+    const selectCard = (id, scroll = null) => highlight(byId.get(id), {scroll, showTooltip: false, syncPicker: false});
+    showcase = waitShowcase(outliers, currentSpecies, selectCard, item => {
+      hideTip(true);
+      selectCard(item.id);
+      openStorySheet(item, openProfile, api);
+    });
     block.append(showcase.section);
-    highlight(byId.get(selectedOutlierId), null, false);
+    selectCard(selectedOutlierId);
   }
   return block;
 }

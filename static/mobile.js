@@ -1,7 +1,7 @@
-import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=40.1';
-import { createAccount } from './account.js?v=40.1';
-import { ICONS } from './icons.js?v=40.1';
-import { mountArticles, openGuide } from './learn.js?v=40.1';
+import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=40.2';
+import { createAccount } from './account.js?v=40.2';
+import { ICONS } from './icons.js?v=40.2';
+import { mountArticles, openGuide } from './learn.js?v=40.2';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
@@ -460,10 +460,6 @@ async function getFocusedListing(route) {
 }
 
 function ensureDiscover(route) {
-  // A plain tab visit may arrive while the first focused deck is still mounting.
-  if (discoverPromise && !swipeView && latestDiscoverRoute.focusId && !route.focusId && !route.centreId && !route.species) {
-    route = latestDiscoverRoute;
-  }
   latestDiscoverRoute = route;
   if (swipeView) {
     swipeView.setRoute(latestDiscoverRoute);

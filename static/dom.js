@@ -1,6 +1,6 @@
-import { ICONS } from './icons.js?v=40.1';
+import { ICONS } from './icons.js?v=40.2';
 
-export const ASSET_VERSION = '40.1';
+export const ASSET_VERSION = '40.2';
 
 export const SWIPE_PAGE_SIZE = 14;
 export const SWIPE_VIEW_MODE_KEY = 'waitingForHomeDiscoverView';
