@@ -1,6 +1,6 @@
-import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=39.1';
-import { ICONS } from './icons.js?v=39.1';
-import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=39.1';
+import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=40.1';
+import { ICONS } from './icons.js?v=40.1';
+import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=40.1';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const numberFormat = new Intl.NumberFormat('zh-HK');
@@ -735,7 +735,156 @@ function openStorySheet(item, openProfile, api) {
   }
 }
 
-function scatterChart(waiting, openProfile, api) {
+function enableWaitRailDrag(rail, outliers, nearestId, onSelect) {
+  rail.classList.add('is-draggable');
+  let swallowClick = false;
+  rail.addEventListener('dragstart', event => event.preventDefault());
+  rail.addEventListener('click', event => {
+    if (swallowClick && event.detail > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
+  rail.addEventListener('pointerdown', down => {
+    if (!down.isPrimary) return;
+    swallowClick = false;
+    // Touch and trackpad scrolling already support momentum and scroll snap.
+    if (down.pointerType !== 'mouse' || down.button !== 0 || rail.scrollWidth <= rail.clientWidth) return;
+    const listeners = new AbortController();
+    const options = {signal: listeners.signal};
+    const startLeft = rail.scrollLeft;
+    const startingId = nearestId();
+    const startIndex = outliers.findIndex(item => item.id === startingId);
+    let dragging = false;
+
+    function move(event) {
+      if (event.pointerId !== down.pointerId) return;
+      if (!(event.buttons & 1)) return finish();
+      const dx = event.clientX - down.clientX;
+      if (!dragging) {
+        if (Math.abs(dx) < 6 || Math.abs(dx) <= Math.abs(event.clientY - down.clientY)) return;
+        dragging = true;
+        swallowClick = true;
+        rail.classList.add('is-dragging');
+        rail.setPointerCapture(down.pointerId);
+      }
+      rail.scrollLeft = startLeft - dx;
+    }
+
+    function finish(event) {
+      if (event?.pointerId != null && event.pointerId !== down.pointerId) return;
+      listeners.abort();
+      if (!dragging) return;
+      let targetId = nearestId();
+      const dx = event?.type === 'pointerup' ? event.clientX - down.clientX : 0;
+      // A short intentional swipe advances one card. Long drags can cross several.
+      if (Math.abs(dx) >= 40 && targetId === outliers[startIndex]?.id) {
+        targetId = outliers[startIndex - Math.sign(dx)]?.id || targetId;
+      }
+      rail.classList.remove('is-dragging');
+      if (rail.hasPointerCapture(down.pointerId)) rail.releasePointerCapture(down.pointerId);
+      onSelect(targetId, matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth');
+    }
+
+    window.addEventListener('pointermove', move, options);
+    window.addEventListener('pointerup', finish, options);
+    window.addEventListener('pointercancel', finish, options);
+    window.addEventListener('blur', finish, options);
+    rail.addEventListener('lostpointercapture', finish, options);
+  });
+}
+
+function waitShowcase(outliers, species, onSelect, onStory) {
+  const section = node('section', 'mi-wait-showcase');
+  const kicker = node('h4', 'mi-wait-kicker', '在數據背後，牠們仍在等待一個家');
+  const counter = node('span', 'mi-wait-count');
+  kicker.append(counter);
+  const rail = node('div', 'mi-wait-rail');
+  rail.tabIndex = 0;
+  rail.setAttribute('role', 'group');
+  rail.setAttribute('aria-label', '等待領養的動物卡片');
+  section.append(kicker, rail);
+  const cards = new Map();
+  for (const item of outliers) {
+    const name = item.name || '名稱未公佈';
+    const card = node('article', 'mi-wait-pet-card');
+    card.dataset.listingId = item.id;
+    card.setAttribute('aria-label', name);
+    const photo = node('div', 'mi-wait-photo');
+    photo.setAttribute('aria-hidden', 'true');
+    photo.innerHTML = item.species === 'cat' ? ICONS.cat : item.species === 'dog' ? ICONS.dog : ICONS.paw;
+    const image = imageAsset(item.photo_url, '');
+    if (image) photo.append(image);
+    const body = node('div', 'mi-wait-body');
+    const title = node('div', 'mi-wait-title');
+    title.append(node('strong', '', name), node('span', 'mi-wait-pill', `已等 ${elapsedLabel(item)}`));
+    const meta = [{cat:'貓咪', dog:'狗狗'}[item.species], item.age_label, item.organisation].filter(Boolean).join(' · ');
+    body.append(title, node('p', 'mi-wait-ask', '「可以領養我嗎？」'), node('small', '', meta));
+    const actions = node('div', 'mi-wait-actions');
+    const explore = node('a', 'mi-wait-adopt-cta');
+    const params = new URLSearchParams({focus: item.id, from: 'outliers'});
+    if (species) params.set('return_species', species);
+    explore.href = '#discover?' + params;
+    explore.innerHTML = ICONS.paw;
+    explore.append('去探索認識牠');
+    explore.setAttribute('aria-label', `去探索認識牠：${name}`);
+    explore.addEventListener('click', () => onSelect(item.id, 'instant'));
+    const story = button('mi-wait-story-btn', '查看故事', () => {
+      onSelect(item.id, 'instant');
+      onStory(item);
+    });
+    story.setAttribute('aria-label', `查看故事：${name}`);
+    actions.append(explore, story);
+    body.append(actions);
+    card.append(photo, body);
+    rail.append(card);
+    cards.set(item.id, card);
+  }
+
+  let frame = 0, scrollTarget = '';
+  function nearestId() {
+    const centreX = rail.getBoundingClientRect().left + rail.clientWidth / 2;
+    let nearest, distance = Infinity;
+    for (const [id, card] of cards) {
+      const rect = card.getBoundingClientRect();
+      const gap = Math.abs(rect.left + rect.width / 2 - centreX);
+      if (gap < distance) { nearest = id; distance = gap; }
+    }
+    return nearest;
+  }
+  if (cards.size > 1) enableWaitRailDrag(rail, outliers, nearestId, onSelect);
+  function syncScroll() {
+    frame = 0;
+    if (!rail.clientWidth) return;
+    const nearest = nearestId();
+    // Scrolling to a distant red point can pass several other cards.
+    if (scrollTarget && scrollTarget !== nearest) return;
+    scrollTarget = '';
+    if (nearest && !cards.get(nearest).classList.contains('is-selected')) onSelect(nearest);
+  }
+  rail.addEventListener('scroll', () => {
+    if (!frame) frame = requestAnimationFrame(syncScroll);
+  }, {passive:true});
+  for (const type of ['pointerdown', 'wheel', 'keydown']) {
+    rail.addEventListener(type, () => { scrollTarget = ''; }, {passive:true});
+  }
+  return {section, select(id, scroll) {
+    const card = cards.get(id);
+    for (const [key, element] of cards) {
+      element.classList.toggle('is-selected', key === id);
+      if (key === id) element.setAttribute('aria-current', 'true');
+      else element.removeAttribute('aria-current');
+    }
+    counter.textContent = `${outliers.findIndex(item => item.id === id) + 1} / ${cards.size}`;
+    if (!scroll || !rail.clientWidth) return;
+    scrollTarget = id;
+    const offset = card.getBoundingClientRect().left - rail.getBoundingClientRect().left;
+    const left = rail.scrollLeft + offset - (rail.clientWidth - card.offsetWidth) / 2;
+    rail.scrollTo({left, behavior: scroll});
+  }};
+}
+
+function scatterChart(waiting, openProfile, api, currentSpecies) {
   const points = (waiting.points || []).filter(
     item => item.id && supportedDuration(item.wait_days) && ['young', 'adult', 'senior'].includes(item.age_band),
   );
@@ -751,6 +900,10 @@ function scatterChart(waiting, openProfile, api) {
     return block;
   }
 
+  const outliers = points.filter(item => item.is_outlier);
+  let selectedOutlierId = outliers[0]?.id;
+  let showcase;
+  const outlierMarks = new Map();
   const width = 344;
   const height = 212;
   const top = 14;
@@ -864,11 +1017,21 @@ function scatterChart(waiting, openProfile, api) {
     else tooltip.hidden = true;
   }
 
+  function highlight(entry, scroll, show = true) {
+    selectedOutlierId = entry.item.id;
+    for (const [id, mark] of outlierMarks) {
+      mark.classList.toggle('is-selected', id === selectedOutlierId);
+      mark.setAttribute('aria-pressed', String(id === selectedOutlierId));
+    }
+    picker.value = selectedOutlierId;
+    showcase.select(selectedOutlierId, scroll);
+    if (show) { pinned = entry; showTip(entry); }
+  }
   function activate(entry, toggleTip = true) {
     if (entry.item.is_outlier) {
-      hideTip(true);
-      openStorySheet(entry.item, openProfile, api);
+      highlight(entry, matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth');
     } else {
+      picker.value = entry.item.id;
       pinned = toggleTip && pinned === entry ? null : entry;
       hideTip();
     }
@@ -885,7 +1048,7 @@ function scatterChart(waiting, openProfile, api) {
     const { item, x, y } = entry;
     const isOutlier = Boolean(item.is_outlier);
     const label = isOutlier
-      ? `${item.name}，距記錄起點 ${elapsedLabel(item)}，點按查看牠的故事`
+      ? `${item.name}，距記錄起點 ${elapsedLabel(item)}，選取毛孩卡片`
       : `${item.name}，距記錄起點 ${elapsedLabel(item)}`;
 
     const mark = drawing('g', {
@@ -902,6 +1065,7 @@ function scatterChart(waiting, openProfile, api) {
     mark.append(drawing('path', {d: scatterHitRegion(entry, positioned), fill: 'transparent'}));
 
     if (isOutlier) {
+      outlierMarks.set(item.id, mark);
       const face = drawing('g', {class: 'mi-dot-face', transform: 'translate(-8 -8)'});
       face.innerHTML = item.species === 'cat' ? ICONS.cat : item.species === 'dog' ? ICONS.dog : ICONS.paw;
       face.firstElementChild.setAttribute('width', '16');
@@ -966,15 +1130,22 @@ function scatterChart(waiting, openProfile, api) {
   wrap.append(graph, tooltip);
   const pickerLabel = '選擇你想查看的動物';
   const byName = [...points].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh-HK', {numeric: true}));
-  const choices = byName.map(item => [item.id, `${item.name} · ${elapsedLabel(item)}${item.is_outlier ? ' · 查看故事' : ''}`]);
-  const picker = select('mi-select mi-scatter-picker', pickerLabel, [['', pickerLabel], ...choices], '', id => {
-    const entry = positioned.find(point => point.item.id === id);
+  const byId = new Map(positioned.map(entry => [entry.item.id, entry]));
+  const choices = byName.map(item => [item.id, `${item.name} · ${elapsedLabel(item)}`]);
+  const picker = select('mi-select mi-scatter-picker', pickerLabel, [['', pickerLabel], ...choices], selectedOutlierId || '', id => {
+    const entry = byId.get(id);
     if (entry) activate(entry, false);
-    picker.value = '';
+    else hideTip(true);
   });
   const toolbar = node('div', 'mi-scatter-toolbar');
   toolbar.append(node('strong', '', '已等待天數'), picker);
   block.append(toolbar, wrap);
+  if (outliers.length) {
+    showcase = waitShowcase(outliers, currentSpecies, (id, scroll) => highlight(byId.get(id), scroll),
+      item => openStorySheet(item, openProfile, api));
+    block.append(showcase.section);
+    highlight(byId.get(selectedOutlierId), null, false);
+  }
   return block;
 }
 
@@ -1583,7 +1754,7 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
 
     if (researchTabs.has(current)) {
       const waiting = data.waiting || {}, flow = data.flow || {};
-      if (current === 'outliers') chartPane.append(scatterChart(waiting, openProfile, api));
+      if (current === 'outliers') chartPane.append(scatterChart(waiting, openProfile, api, species));
       if (current === 'flow') chartPane.append(flowChart(flow,waiting,breed,value => { breed = value; },openProfile));
       return;
     }

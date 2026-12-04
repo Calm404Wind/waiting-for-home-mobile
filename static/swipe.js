@@ -1,5 +1,6 @@
-import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=39.1';
-import { ICONS } from './icons.js?v=39.1';
+import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=40.1';
+import { ICONS } from './icons.js?v=40.1';
+import { elapsedLabel } from './wait-labels.js?v=40.1';
 
 const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗']];
 const STORY_AFTER_PETS = 8;
@@ -11,7 +12,7 @@ function button(label, className, onClick) {
   return makeButton(className, label, onClick);
 }
 
-export function mountSwipe(root, { api, getOverview, openProfile, prefetchAnimal, isSaved, toggleSaved, onGuide, onShare, initialRoute = {}, initialPage = null }) {
+export function mountSwipe(root, { api, getOverview, getFocusedListing, openProfile, prefetchAnimal, isSaved, toggleSaved, onGuide, onShare, initialRoute = {}, initialPage = null }) {
   const scope = el('section', 'swipe-screen');
   scope.setAttribute('aria-label', '滑動探索領養');
   ensureStylesheet('/static/swipe.css', 'waiting-for-home-swipe-css').catch(() => {});
@@ -32,6 +33,17 @@ export function mountSwipe(root, { api, getOverview, openProfile, prefetchAnimal
   const clearCentre = el('a', '', '移除中心篩選');
   clearCentre.href = '#discover';
   centreBar.append(centreLabel, ageFilter, clearCentre);
+  const originBar = el('div', 'swipe-origin-bar');
+  originBar.hidden = true;
+  const originBack = el('a', 'swipe-origin-back', '‹ 返回等待數據');
+  const originText = el('span', 'swipe-origin-text');
+  const originClose = iconPill(ICONS.close, '', 'swipe-origin-close', () => {
+    originContext = null;
+    originBar.hidden = true;
+    (area.querySelector('.swipe-hit') || deckModeBtn).focus({preventScroll: true});
+  });
+  originClose.setAttribute('aria-label', '關閉等待數據提示');
+  originBar.append(originBack, originText, originClose);
   const filterBar = el('div', 'swipe-filterbar');
   const filters = el('div', 'swipe-filters');
   const progress = el('span', 'swipe-progress');
@@ -106,12 +118,13 @@ export function mountSwipe(root, { api, getOverview, openProfile, prefetchAnimal
   heading.append(titleBlock, headingActions);
 
   filterBar.append(filters, progress);
-  scope.append(heading, centreBar, searchLabel, filterBar, pageIssue, areaWrap, actionDock, announced);
+  scope.append(heading, centreBar, originBar, searchLabel, filterBar, pageIssue, areaWrap, actionDock, announced);
   root.replaceChildren(scope);
 
   let species = '', query = '', currentPage = 0, total = 0, nextIndex = 0;
   let swipedPetsCount = 0, showingStoryInterstitial = false, storyInterstitialShown = false;
   let storyReturnHash = '';
+  let pinnedFocusId = '', originContext = null, animateFocusArrival = false;
   let items = [], skippedStack = [], busy = false, disposed = false, requestId = 0, error = null;
   let animating = false, saving = null, searchTimer, timer, undoTimer, undoFade;
   let gridContainer = null, gridFooter = null, gridRenderedCount = 0, gridRequestId = -1, moreObserver = null;
@@ -347,16 +360,23 @@ export function mountSwipe(root, { api, getOverview, openProfile, prefetchAnimal
   ageFilter.addEventListener('change', () => start());
 
   function setRoute(route = {}, first = false) {
+    const focusId = route.focusId || '';
     const resumeHash = storyReturnHash;
     storyReturnHash = '';
-    if (resumeHash && !route.centreId && !route.species && location.hash === '#discover') {
+    if (!focusId && resumeHash && !route.centreId && !route.species && location.hash === '#discover') {
       // The bottom tab has no filters in its href. Resume the deck that opened the story.
       history.replaceState(history.state, '', resumeHash);
       return;
     }
-    const centre = route.centreId || '';
-    const selected = ['cat', 'dog'].includes(route.species) ? route.species : '';
-    if (!first && centre === routeCentre && selected === routeSpecies) return;
+    const centre = !focusId && route.centreId || '';
+    const selected = !focusId && ['cat', 'dog'].includes(route.species) ? route.species : '';
+    if (!first && !focusId && centre === routeCentre && selected === routeSpecies) return;
+    if (focusId) {
+      // This entrance opens one card without changing the user's saved browsing mode.
+      viewMode = 'deck';
+      syncModeButtons();
+      plainSettings = { species: '', query: '', searchOpen: false };
+    }
     if (centre && !routeCentre) {
       plainSettings = { species, query: search.value.trim(), searchOpen: !searchLabel.hidden };
     }
@@ -372,10 +392,19 @@ export function mountSwipe(root, { api, getOverview, openProfile, prefetchAnimal
     centreBar.hidden = !centre;
     centreLabel.textContent = '所選領養中心';
     chips.forEach((chip, choice) => chip.setAttribute('aria-pressed', String(choice === species)));
-    start();
+    start(false, focusId ? route : null);
   }
 
-  function start(transition = false) {
+  function start(transition = false, focusRoute = null) {
+    pinnedFocusId = focusRoute?.focusId || '';
+    animateFocusArrival = Boolean(pinnedFocusId);
+    originContext = null;
+    if (focusRoute?.fromTab === 'outliers') {
+      const params = new URLSearchParams({ tab: 'outliers' });
+      if (focusRoute.returnSpecies) params.set('species', focusRoute.returnSpecies);
+      originContext = { focusedId: pinnedFocusId, name: '', returnSpecies: focusRoute.returnSpecies, returnHash: '#insights?' + params };
+    }
+    originBar.hidden = !originContext;
     showingStoryInterstitial = false;
     requestId += 1;
     if (requestId > 1) releaseInitialCover();
@@ -434,7 +463,7 @@ export function mountSwipe(root, { api, getOverview, openProfile, prefetchAnimal
       initialPage = null;
       const reuseFirstPage = firstPage && requestedPage === 1 && !ageFilter.value && !query
         && firstPage.centreId === routeCentre && firstPage.species === species;
-      if (reuseFirstPage && firstPage.seed && !species && !routeCentre && viewMode === 'deck') {
+      if (!pinnedFocusId && reuseFirstPage && firstPage.seed && !species && !routeCentre && viewMode === 'deck') {
         function showSeed(seed) {
           if (!mayShowSeed || disposed || requestId !== active || currentPage || items.length ||
               typeof seed?.release_date !== 'string' || !seed.release_date || !Array.isArray(seed.items) ||
@@ -450,7 +479,7 @@ export function mountSwipe(root, { api, getOverview, openProfile, prefetchAnimal
         else showSeed(firstPage.seed);
       }
       const requestedAt = performance.now();
-      const data = await (reuseFirstPage ? firstPage.promise : api.get('/api/listings', {
+      const pageRequest = reuseFirstPage ? firstPage.promise : api.get('/api/listings', {
         species,
         centre_id: routeCentre,
         age_key: ageFilter.value,
@@ -459,7 +488,33 @@ export function mountSwipe(root, { api, getOverview, openProfile, prefetchAnimal
         page: requestedPage,
         page_size: SWIPE_PAGE_SIZE,
         include_previews: true,
-      }));
+      });
+      let data;
+      if (pinnedFocusId && requestedPage === 1) {
+        const cachedFocus = items[0]?.id === pinnedFocusId ? items[0] : null;
+        const initialFocus = reuseFirstPage && firstPage.focusId === pinnedFocusId && firstPage.focusPromise;
+        const focusRequest = cachedFocus || initialFocus || (getFocusedListing
+          ? getFocusedListing({ focusId: pinnedFocusId, fromTab: originContext ? 'outliers' : '', returnSpecies: originContext?.returnSpecies })
+          : api.get('/api/listings/' + encodeURIComponent(pinnedFocusId)));
+        const [page, detail] = await Promise.allSettled([pageRequest, focusRequest]);
+        if (disposed || active !== requestId) return;
+        if (detail.status === 'rejected' && detail.reason?.status === 401) throw detail.reason;
+        if (page.status === 'rejected' && page.reason?.status === 401) throw page.reason;
+        const row = page.value?.items.find(item => item.id === pinnedFocusId);
+        const focused = detail.value || row;
+        if (focused?.id !== pinnedFocusId || (focused.status && focused.status !== 'listed')) {
+          throw new Error('暫時無法顯示所選毛孩的待領養檔案。');
+        }
+        if (page.status === 'fulfilled' && !page.value.total) throw new Error('目前的待領養名錄沒有這則檔案。');
+        if (originContext) originContext.name = focused.name;
+        // Keep the target usable if only the catalogue request failed. On retry,
+        // preserve the reader's index so swiping it away cannot show it twice.
+        items = [focused];
+        if (page.status === 'rejected') throw page.reason;
+        data = page.value;
+      } else {
+        data = await pageRequest;
+      }
       if (disposed || active !== requestId) return;
       if (!reuseFirstPage) pageMs = recent(pageMs, performance.now() - requestedAt);
       currentPage = requestedPage;
@@ -480,7 +535,8 @@ export function mountSwipe(root, { api, getOverview, openProfile, prefetchAnimal
         seedRelease = null;
         items = [...data.items];
       } else {
-        items.push(...data.items);
+        const incoming = pinnedFocusId ? data.items.filter(row => row.id !== pinnedFocusId) : data.items;
+        items.push(...incoming);
       }
       total = data.total;
       if (routeCentre && data.items[0]?.centre_name) centreLabel.textContent = data.items[0].centre_name;
@@ -980,7 +1036,21 @@ export function mountSwipe(root, { api, getOverview, openProfile, prefetchAnimal
   }
 
   function render() {
-    pageIssue.hidden = !(seedRelease && error && !busy && viewMode === 'deck' && items[nextIndex]);
+    originBar.hidden = !originContext || viewMode !== 'deck';
+    if (!originBar.hidden) {
+      originBack.href = originContext.returnHash;
+      const current = items[nextIndex];
+      let text = '';
+      if (current?.id === originContext.focusedId && !showingStoryInterstitial) {
+        const elapsed = elapsedLabel(current);
+        text = `正在查看：${elapsed ? '已等 ' + elapsed + '的 ' : ''}${current.name}`;
+      } else if (originContext.name) {
+        text = '剛才查看：' + originContext.name;
+      }
+      originText.textContent = text;
+      originText.title = text;
+    }
+    pageIssue.hidden = !((seedRelease || pinnedFocusId && !currentPage) && error && !busy && viewMode === 'deck' && items[nextIndex]);
     if (viewMode !== 'deck') updateCovers();
     if (viewMode === 'grid' && renderGrid()) {
       return;
@@ -999,7 +1069,7 @@ export function mountSwipe(root, { api, getOverview, openProfile, prefetchAnimal
     }
     if (!item && !busy && !error) showingStoryInterstitial = false;
     const refocus = document.activeElement?.classList?.contains('swipe-hit') && area.contains(document.activeElement);
-    progress.textContent = item
+    progress.textContent = item && total
       ? `${number.format(nextIndex + 1)} / ${number.format(total)}`
       : '';
     progress.hidden = !progress.textContent;
@@ -1008,9 +1078,16 @@ export function mountSwipe(root, { api, getOverview, openProfile, prefetchAnimal
       skipButton.setAttribute('aria-label', `略過 ${item.name}`);
       saveButton.setAttribute('aria-label', `收藏並看下一則，${item.name}`);
       const { deck } = cardFor(item);
+      const arriving = animateFocusArrival && nextIndex === 0 && item.id === pinnedFocusId;
+      if (arriving) {
+        deck.querySelector('.swipe-card').dataset.arrival = 'focus';
+        animateFocusArrival = false;
+      }
       area.replaceChildren(deck);
       updateCovers();
-      if (refocus) deck.querySelector('.swipe-hit').focus({ preventScroll: true });
+      if (refocus || (arriving && deckIsVisible() && !root.contains(document.activeElement))) {
+        deck.querySelector('.swipe-hit').focus({ preventScroll: true });
+      }
       prefetchAnimal?.(item.id);
       if (items[nextIndex + 1]?.id) prefetchAnimal?.(items[nextIndex + 1].id);
       const pageLead = dwellMs && pageMs ? Math.min(10, 4 + Math.ceil(pageMs / dwellMs)) : 5;
@@ -1028,6 +1105,7 @@ export function mountSwipe(root, { api, getOverview, openProfile, prefetchAnimal
     const empty = el('div', 'swipe-empty');
     if (error) {
       empty.append(el('h2', '', '未能載入檔案'), el('p', '', error), button('重試', 'swipe-chip', () => load()));
+      if (pinnedFocusId) empty.append(button('瀏覽全部毛孩', 'swipe-chip', () => start()));
     } else if (total) {
       empty.append(el('h2', '', '已瀏覽這批檔案'), button('重新瀏覽', 'swipe-chip', () => {
         swipedPetsCount = 0;

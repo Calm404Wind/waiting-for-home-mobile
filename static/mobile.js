@@ -1,7 +1,7 @@
-import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=39.1';
-import { createAccount } from './account.js?v=39.1';
-import { ICONS } from './icons.js?v=39.1';
-import { mountArticles, openGuide } from './learn.js?v=39.1';
+import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=40.1';
+import { createAccount } from './account.js?v=40.1';
+import { ICONS } from './icons.js?v=40.1';
+import { mountArticles, openGuide } from './learn.js?v=40.1';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
@@ -187,6 +187,8 @@ let discoverGeneration = 0;
 let homeOverview = null, homeOverviewAt = 0;
 let discoverWarmup = null;
 let latestDiscoverRoute = { centreId: '', species: '' };
+let verifyingFocusRoute = null;
+let waitingOrigin = null;
 let insightsPromise = null;
 let pendingInsightsRoute = null;
 let latestProfileTicket = 0;
@@ -235,7 +237,14 @@ function testAccessRequired(path, useKey, silent = false) {
   const detailId = path.startsWith('/api/listings/') ? path.slice('/api/listings/'.length).split('/', 1)[0] : '';
   const profileId = detailId || document.querySelector('.animal-sheet[open]')?.dataset.listingId;
   const returnUrl = new URL('/', location.origin);
-  if (validId(profileId)) {
+  const focus = screen === 'discover' && !document.querySelector('dialog[open]') && verifyingFocusRoute;
+  const resumeDeck = focus && (path === '/api/listings' || detailId === focus.focusId);
+  if (resumeDeck) {
+    const params = new URLSearchParams({ focus: focus.focusId });
+    if (focus.fromTab) params.set('from', focus.fromTab);
+    if (focus.returnSpecies) params.set('return_species', focus.returnSpecies);
+    returnUrl.searchParams.set('resume', 'discover?' + params);
+  } else if (validId(profileId)) {
     returnUrl.searchParams.set('animal', profileId);
     returnUrl.hash = location.hash || '#home';
     // The gateway needs a document request even when this profile is already open.
@@ -250,7 +259,7 @@ function testAccessRequired(path, useKey, silent = false) {
   error.href = useKey
     ? '/group/login?' + new URLSearchParams({ next: returnUrl.pathname + returnUrl.search + returnUrl.hash })
     : returnUrl.href;
-  if (!silent && !detailId) showVerificationNotice(error);
+  if (!silent && (!detailId || resumeDeck)) showVerificationNotice(error);
   return error;
 }
 
@@ -437,13 +446,31 @@ for (const link of document.querySelectorAll('a[href="#discover"]')) {
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearDiscoverWarmup(); });
 
+async function getFocusedListing(route) {
+  verifyingFocusRoute = route;
+  try {
+    const item = await api.get('/api/listings/' + encodeURIComponent(route.focusId));
+    if (verifyingFocusRoute === route) verifyingFocusRoute = null;
+    return item;
+  } catch (error) {
+    // Both the list and the detail can report an expired session. Keep the same return link.
+    if (error.code !== 'test-access' && verifyingFocusRoute === route) verifyingFocusRoute = null;
+    throw error;
+  }
+}
+
 function ensureDiscover(route) {
+  // A plain tab visit may arrive while the first focused deck is still mounting.
+  if (discoverPromise && !swipeView && latestDiscoverRoute.focusId && !route.focusId && !route.centreId && !route.species) {
+    route = latestDiscoverRoute;
+  }
   latestDiscoverRoute = route;
   if (swipeView) {
     swipeView.setRoute(latestDiscoverRoute);
+    if (route.focusId) latestDiscoverRoute = { centreId: '', species: '' };
     return Promise.resolve(swipeView);
   }
-  if (route.species || route.centreId) {
+  if (route.species || route.centreId || route.focusId) {
     clearDiscoverWarmup();
     byId('swipe-root').querySelector('.wfh-deck-opening-photo')?.remove();
   }
@@ -458,13 +485,18 @@ function ensureDiscover(route) {
         include_previews: true,
       }),
     };
-    if (!route.species && !route.centreId && homeOverview && Date.now() - homeOverviewAt < SNAPSHOT_CACHE_MS) {
+    if (route.focusId) {
+      initialPage.focusPromise = getFocusedListing(route);
+      // The response can arrive before the swipe module attaches its handlers.
+      initialPage.focusPromise.catch(() => {});
+    }
+    if (!route.focusId && !route.species && !route.centreId && homeOverview && Date.now() - homeOverviewAt < SNAPSHOT_CACHE_MS) {
       initialPage.coverImage = discoverWarmup?.coverImage;
       discoverWarmup = initialPage;
       initialPage.seed = homeOverview.then(overview => {
         const seed = overview?.swipe_start;
         if (generation !== discoverGeneration) return null;
-        if (swipeView || screen !== 'discover' || latestDiscoverRoute.species || latestDiscoverRoute.centreId ||
+        if (swipeView || screen !== 'discover' || latestDiscoverRoute.focusId || latestDiscoverRoute.species || latestDiscoverRoute.centreId ||
             document.hidden || document.querySelector('dialog[open]')) return seed;
         try { if (sessionStorage.getItem(SWIPE_VIEW_MODE_KEY) === 'grid') return seed; } catch {}
         const first = seed?.items?.[0];
@@ -496,6 +528,7 @@ function ensureDiscover(route) {
           initialRoute: latestDiscoverRoute,
           initialPage,
           api,
+          getFocusedListing,
           async getOverview() {
             // The home response already includes both the seed cards and waiting statistics.
             if (homeOverview && Date.now() - homeOverviewAt < SNAPSHOT_CACHE_MS) {
@@ -512,6 +545,7 @@ function ensureDiscover(route) {
           onShare,
           onApply,
         });
+        if (latestDiscoverRoute.focusId) latestDiscoverRoute = { centreId: '', species: '' };
         return swipeView;
       })
       .catch(() => {
@@ -529,6 +563,14 @@ function ensureDiscover(route) {
       });
   }
   return discoverPromise;
+}
+
+function enterDiscover(route) {
+  ensureDiscover(route);
+  if (route.focusId) {
+    history.replaceState(history.state, '', '#discover');
+    byId('app-content').scrollTop = 0;
+  }
 }
 
 function ensureInsights(route = null) {
@@ -833,14 +875,34 @@ function navigate(event) {
   if (next === 'privacy-policy' && event?.oldURL && screen !== next) {
     byId('privacy-back').hash = new URL(event.oldURL).hash || '#home';
   }
+  const focusId = next === 'discover' && validId(params.get('focus')) ? params.get('focus') : '';
+  const returnSpecies = ['cat', 'dog'].includes(params.get('return_species')) ? params.get('return_species') : '';
   const route = {
-    centreId: params.get('centre_id') || '',
-    species: species || '',
+    centreId: focusId ? '' : params.get('centre_id') || '',
+    species: focusId ? '' : species || '',
+    focusId,
+    fromTab: params.get('from') === 'outliers' ? 'outliers' : '',
+    returnSpecies,
   };
+  const returning = next === 'insights' && screen === 'discover' && waitingOrigin?.hashes.includes(pageUrl.hash)
+    ? waitingOrigin : null;
+  if (next !== 'discover' || focusId) {
+    verifyingFocusRoute = null;
+    waitingOrigin = null;
+    if (focusId && route.fromTab && screen === 'insights' &&
+        byId('mi-tab-outliers')?.getAttribute('aria-selected') === 'true') {
+      const back = new URLSearchParams({ tab: 'outliers' });
+      if (returnSpecies) back.set('species', returnSpecies);
+      waitingOrigin = {
+        hashes: ['#insights?' + back, event?.oldURL && new URL(event.oldURL).hash],
+        link: document.querySelector('.mi-wait-pet-card.is-selected .mi-wait-adopt-cta'),
+      };
+    }
+  }
 
   if (next === screen) {
     if (animal) openProfile(animal, { fromDeepLink });
-    else if (next === 'discover') ensureDiscover(route);
+    else if (next === 'discover') enterDiscover(route);
     if (insightsRoute) {
       ensureInsights(insightsRoute);
       byId('app-content').scrollTop = 0;
@@ -864,11 +926,13 @@ function navigate(event) {
     if (screen === 'home') loadHome();
   }
   if (screen === 'discover') {
-    ensureDiscover(route);
+    enterDiscover(route);
   } else if (screen === 'insights') {
-    ensureInsights(insightsRoute);
+    // A round trip from the chart resumes its selected animal and organisation.
+    ensureInsights(returning ? null : insightsRoute);
   }
-  content.scrollTop = insightsRoute || route.centreId ? 0 : scrollPositions.get(screen) || 0;
+  content.scrollTop = (insightsRoute && !returning) || route.centreId || focusId ? 0 : scrollPositions.get(screen) || 0;
+  if (returning?.link?.isConnected) returning.link.focus({ preventScroll: true });
   if (screen === 'saved') refreshSaved();
   if (animal) openProfile(animal, { fromDeepLink });
 }

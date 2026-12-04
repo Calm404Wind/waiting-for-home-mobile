@@ -85,6 +85,43 @@
 .swipe-centre-name { flex:1 1 10rem; font-weight:750; }
 .swipe-centre select { font:inherit; border:1px solid var(--deck-border); border-radius:8px; padding:7px; background:var(--app-surface-solid); color:inherit; }
 .swipe-centre a { color:var(--app-accent); padding:10px 0; }
+.swipe-origin-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+  padding-inline-start: 6px;
+  border: 1px solid var(--deck-border);
+  border-radius: 14px;
+  background: #faecd8;
+  font-size: .8rem;
+}
+.swipe-origin-back, .swipe-origin-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  color: var(--app-accent);
+  border-radius: 12px;
+}
+.swipe-origin-back { font-weight: 700; text-decoration: none; white-space: nowrap; }
+.swipe-origin-back:hover { text-decoration: underline; }
+.swipe-origin-text {
+  color: var(--deck-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.swipe-origin-close {
+  width: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.swipe-origin-close:hover { background: rgba(156, 66, 31, .08); }
+.swipe-origin-close svg { width: 16px; height: 16px; }
+.swipe-origin-bar :focus-visible { outline-offset: -3px; }
 .swipe-page-issue { margin:.4rem 0; font-size:.9rem; }
 .swipe-page-issue button { margin-inline-start:.5rem; }
 
@@ -179,14 +216,30 @@
 
 .swipe-card {
   position: relative;
+  --deck-card-shadow: 0 18px 36px -14px rgba(92, 58, 36, .22);
   border-radius: 26px;
   overflow: hidden;
   background: var(--app-surface-solid);
   border: 1px solid rgba(224, 126, 56, 0.22);
-  box-shadow: 0 18px 36px -14px rgba(92, 58, 36, .22);
+  box-shadow: var(--deck-card-shadow);
   user-select: none;
   cursor: grab;
   touch-action: pan-y;
+}
+.swipe-card[data-arrival='focus']:not([data-returning], [data-exit]) {
+  animation: swipe-focus-arrive 300ms cubic-bezier(.16, 1, .3, 1);
+}
+@keyframes swipe-focus-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(.94) rotate(-2deg);
+    box-shadow: var(--deck-card-shadow), 0 0 0 3px rgba(224, 126, 56, .45);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    box-shadow: var(--deck-card-shadow), 0 0 0 0 rgba(224, 126, 56, 0);
+  }
 }
 .swipe-card[data-dragging='true'] { cursor: grabbing; transition: none; }
 .swipe-card[data-exit] {
@@ -893,7 +946,7 @@
 
 @media (max-height: 900px) and (orientation: portrait) {
   /* Use the available content height when controls expand, keeping the dock in view. */
-  #discover:has(.swipe-search:not([hidden]), .swipe-centre:not([hidden])) {
+  #discover:has(.swipe-search:not([hidden]), .swipe-centre:not([hidden]), .swipe-origin-bar:not([hidden])) {
     --deck-fit-height: 100%;
     --deck-photo-basis: 156px;
   }
@@ -927,6 +980,7 @@
   .swipe-mode-btn { padding-inline: .4rem; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .swipe-card[data-arrival='focus']:not([data-returning], [data-exit]) { animation: none; }
   .swipe-action-btn { transition: none; }
   .swipe-action-btn:hover, .swipe-action-btn:active { transform: none; }
   .swipe-paw-burst { animation: none; opacity: 0; }
