@@ -24,7 +24,7 @@ BACKEND = Path(__file__).resolve().parent
 ROOT = BACKEND.parent
 STATIC = ROOT / 'static'
 SNAPSHOT_CACHE_CONTROL = 'public, max-age=300, stale-while-revalidate=3600'
-SNAPSHOT_ETAG_VERSION = '3'
+SNAPSHOT_ETAG_VERSION = '4'
 STATIC_IMMUTABLE_CACHE = 'public, max-age=31536000, immutable'
 STATIC_DEFAULT_CACHE = 'public, max-age=3600'
 SNAPSHOT_API_PATHS = {'/api/overview', '/api/dashboard', '/api/research', '/api/listings'}

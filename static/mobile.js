@@ -1,7 +1,7 @@
-import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=38.1';
-import { createAccount } from './account.js?v=38.1';
-import { ICONS } from './icons.js?v=38.1';
-import { mountArticles, openGuide } from './learn.js?v=38.1';
+import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=39.1';
+import { createAccount } from './account.js?v=39.1';
+import { ICONS } from './icons.js?v=39.1';
+import { mountArticles, openGuide } from './learn.js?v=39.1';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
@@ -184,11 +184,11 @@ function prefetchAnimal(id) {
 let swipeView, insightsView, screen = '';
 let discoverPromise = null;
 let discoverGeneration = 0;
-let homeSwipeStart = null, homeSwipeStartAt = 0;
+let homeOverview = null, homeOverviewAt = 0;
 let discoverWarmup = null;
 let latestDiscoverRoute = { centreId: '', species: '' };
 let insightsPromise = null;
-let pendingMapShortcut = false;
+let pendingInsightsRoute = null;
 let latestProfileTicket = 0;
 const scrollPositions = new Map();
 const mounts = new Set();
@@ -223,8 +223,8 @@ function resetDiscoverView() {
 
 function clearSwipeSession() {
   resetDiscoverView();
-  homeSwipeStart = null;
-  homeSwipeStartAt = 0;
+  homeOverview = null;
+  homeOverviewAt = 0;
   snapshotCache.clear();
   inflightGets.clear();
   prefetchedAnimals.clear();
@@ -416,13 +416,14 @@ function clearDiscoverWarmup() {
 
 function warmDiscoverOnIntent() {
   const connection = navigator.connection;
-  if (discoverWarmup || screen !== 'home' || swipeView || discoverPromise || !homeSwipeStart ||
-      document.hidden || document.querySelector('dialog[open]') || Date.now() - homeSwipeStartAt >= SNAPSHOT_CACHE_MS ||
+  if (discoverWarmup || screen !== 'home' || swipeView || discoverPromise || !homeOverview ||
+      document.hidden || document.querySelector('dialog[open]') || Date.now() - homeOverviewAt >= SNAPSHOT_CACHE_MS ||
       connection?.saveData || /^(slow-2g|2g|3g)$/.test(connection?.effectiveType || '')) return;
   try { if (sessionStorage.getItem(SWIPE_VIEW_MODE_KEY) === 'grid') return; } catch {}
   const warm = {};
   discoverWarmup = warm;
-  homeSwipeStart.then(seed => {
+  homeOverview.then(overview => {
+    const seed = overview?.swipe_start;
     if (discoverWarmup !== warm || document.hidden || screen !== 'home' || document.querySelector('dialog[open]')) return;
     const url = previewPhotoUrl(seed?.items?.[0]?.photo_url, 'swipe');
     if (url) warm.coverImage = requestOpeningCover(url, 'low');
@@ -457,10 +458,11 @@ function ensureDiscover(route) {
         include_previews: true,
       }),
     };
-    if (!route.species && !route.centreId && homeSwipeStart && Date.now() - homeSwipeStartAt < SNAPSHOT_CACHE_MS) {
+    if (!route.species && !route.centreId && homeOverview && Date.now() - homeOverviewAt < SNAPSHOT_CACHE_MS) {
       initialPage.coverImage = discoverWarmup?.coverImage;
       discoverWarmup = initialPage;
-      initialPage.seed = homeSwipeStart.then(seed => {
+      initialPage.seed = homeOverview.then(overview => {
+        const seed = overview?.swipe_start;
         if (generation !== discoverGeneration) return null;
         if (swipeView || screen !== 'discover' || latestDiscoverRoute.species || latestDiscoverRoute.centreId ||
             document.hidden || document.querySelector('dialog[open]')) return seed;
@@ -494,6 +496,14 @@ function ensureDiscover(route) {
           initialRoute: latestDiscoverRoute,
           initialPage,
           api,
+          async getOverview() {
+            // The home response already includes both the seed cards and waiting statistics.
+            if (homeOverview && Date.now() - homeOverviewAt < SNAPSHOT_CACHE_MS) {
+              const overview = await homeOverview;
+              if (overview && generation === discoverGeneration) return overview;
+            }
+            return api.get('/api/overview');
+          },
           openProfile: id => openProfile(id),
           prefetchAnimal,
           isSaved,
@@ -521,37 +531,40 @@ function ensureDiscover(route) {
   return discoverPromise;
 }
 
-function ensureInsights(showMap = false) {
-  if (showMap) pendingMapShortcut = true;
+function ensureInsights(route = null) {
   if (insightsView) {
-    if (pendingMapShortcut) {
-      pendingMapShortcut = false;
-      insightsView.showMap();
-    }
+    if (route) insightsView.setRoute(route);
     return Promise.resolve(insightsView);
   }
+  if (route) pendingInsightsRoute = route;
   if (!insightsPromise) {
     const root = byId('insights-root');
     root.replaceChildren(buildModuleSkeleton('insights'));
-    const initialDashboard = readWhileModuleLoads('/api/dashboard', { include_districts: false });
+    const initialDashboard = !route?.species && !['outliers', 'waiting', 'flow'].includes(route?.tab)
+      ? readWhileModuleLoads('/api/dashboard', { include_districts: false }) : null;
     insightsPromise = Promise.all([
       loadModule('./insights.js'),
       ensureStylesheet('/static/insights.css', 'waiting-for-home-insights-css'),
     ])
       .then(([{ mountInsights }]) => {
         root.replaceChildren();
-        insightsView = mountInsights(root, { api, openProfile: id => openProfile(id), initialDashboard });
-        if (pendingMapShortcut) {
-          pendingMapShortcut = false;
-          insightsView.showMap();
-        }
+        insightsView = mountInsights(root, {
+          api, openProfile: id => openProfile(id), initialDashboard, initialRoute: pendingInsightsRoute || {},
+          onRouteChange({ tab, species }) {
+            if (screen !== 'insights') return;
+            const params = new URLSearchParams({ tab });
+            if (species) params.set('species', species);
+            history.replaceState(history.state, '', '#insights?' + params);
+          },
+        });
+        pendingInsightsRoute = null;
         return insightsView;
       })
       .catch(() => {
         insightsPromise = null;
         const retry = newText('button', '重試');
         retry.type = 'button';
-        retry.addEventListener('click', () => ensureInsights(pendingMapShortcut), { once: true });
+        retry.addEventListener('click', () => ensureInsights(pendingInsightsRoute), { once: true });
         const status = newText('div', '', 'home-status');
         status.setAttribute('role', 'alert');
         status.append(document.createTextNode('暫時未能載入數據看板。'), retry);
@@ -586,6 +599,25 @@ function showHeroPets(overview = {}) {
   }
 }
 
+function showMonthlyAdoptions(overview, format) {
+  const link = byId('overview-trend-link');
+  const copy = byId('overview-report-copy');
+  const month = overview.latest_monthly_adoption;
+  if (month) {
+    link.href = '#insights?tab=trend';
+    const time = newText('time', `${month.month} 月份`);
+    time.dateTime = month.period;
+    const counted = month.cat == null ? '狗狗' : month.dog == null ? '貓咪' : '毛孩';
+    copy.replaceChildren('單在 ', time, `，${month.publisher}就有 `,
+      newText('strong', format(month.total)), ` 隻${counted}成功回家！`);
+  } else {
+    link.href = '#insights?tab=map';
+    copy.replaceChildren(newText('strong', format(overview.organisation_count)), ' 間救援機構 · 已收錄 ',
+      newText('strong', format(overview.centre_count)), ' 處實體中心');
+  }
+  link.removeAttribute('aria-label');
+}
+
 async function loadHome() {
   const feedback = byId('home-status');
   const totalsSection = byId('home-totals');
@@ -601,29 +633,31 @@ async function loadHome() {
 
   try {
     const overviewRequest = api.get('/api/overview', { include_swipe_start: true });
-    homeSwipeStartAt = Date.now();
-    homeSwipeStart = overviewRequest.then(overview => overview.swipe_start).catch(() => null);
+    homeOverviewAt = Date.now();
+    homeOverview = overviewRequest.catch(() => null);
     const overview = await overviewRequest;
     const fmt = n => (typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('zh-HK') : '—');
-    const total = overview.total_listed ?? (overview.counts.cat + overview.counts.dog);
-
     const cats = overview.counts.cat ?? 0;
     const dogs = overview.counts.dog ?? 0;
-    const speciesTotal = cats + dogs || 1;
-    const catPct = Math.round((cats / speciesTotal) * 1000) / 10;
-    const dogPct = Math.round((100 - catPct) * 10) / 10;
+    const speciesTotal = cats + dogs;
+    const total = overview.total_listed ?? speciesTotal;
+    const catShare = speciesTotal ? cats / speciesTotal * 100 : 0;
+    const dogShare = speciesTotal ? dogs / speciesTotal * 100 : 0;
+    const roundedCatShare = Math.round(catShare);
 
-    byId('orgs-count').textContent = fmt(overview.organisation_count);
     byId('total-count').textContent = fmt(total);
     byId('cats-count').textContent = fmt(cats);
     byId('dogs-count').textContent = fmt(dogs);
-    byId('centres-count').textContent = fmt(overview.centre_count);
-    byId('cats-stat')?.setAttribute('aria-label', `貓咪 ${fmt(cats)} 則檔案`);
-    byId('dogs-stat')?.setAttribute('aria-label', `狗狗 ${fmt(dogs)} 則檔案`);
-    const catsRatio = byId('cats-ratio');
-    const dogsRatio = byId('dogs-ratio');
-    if (catsRatio) catsRatio.style.width = `${catPct}%`;
-    if (dogsRatio) dogsRatio.style.width = `${dogPct}%`;
+    byId('cats-stat').setAttribute('aria-label', `貓咪 ${fmt(cats)} 則檔案，查看等待數據`);
+    byId('dogs-stat').setAttribute('aria-label', `狗狗 ${fmt(dogs)} 則檔案，查看等待數據`);
+    byId('overview-ratio-copy').textContent = speciesTotal
+      ? `${total === speciesTotal ? '' : '在貓狗檔案中，'}${roundedCatShare}% 是貓咪、${100 - roundedCatShare}% 是狗狗，你想看哪邊的數據？`
+      : '本期暫無待領養貓狗檔案。';
+    byId('cats-ratio').style.width = `${catShare}%`;
+    byId('dogs-ratio').style.width = `${dogShare}%`;
+    byId('cats-ratio').hidden = !cats;
+    byId('dogs-ratio').hidden = !dogs;
+    showMonthlyAdoptions(overview, fmt);
     delete totalsSection.dataset.loading;
     totalsSection.removeAttribute('aria-busy');
 
@@ -642,11 +676,13 @@ async function loadHome() {
       const shortStatus = label => (label || '').replace(/^官網列為/, '');
       byId('story-name').textContent = [story.name, shortStatus(story.status_label)].filter(Boolean).join(' · ');
       byId('story-organisation').textContent = story.organisation;
-      if (Array.isArray(story.observations) && story.observations.length >= 2) {
-        const first = story.observations[0];
-        const last = story.observations[story.observations.length - 1];
-        byId('story-timeline').textContent = `${first.date.slice(5)} ${shortStatus(first.status_label)} → ${last.date.slice(5)} ${shortStatus(last.status_label)}`;
-      }
+      const first = story.observations?.[0];
+      const last = story.observations?.at(-1);
+      byId('story-timeline').textContent = first !== last && first?.date && last?.date
+        ? `${first.date.slice(5)} ${shortStatus(first.status_label)} → ${last.date.slice(5)} ${shortStatus(last.status_label)}` : '';
+      const lead = story.span_days && story.name ? `${story.name} 在 ${fmt(story.span_days)} 天內等到家。` : '';
+      byId('story-wait-copy').textContent = lead + '想知道其他毛孩等了多久嗎？點我看數據';
+      byId('story-button').disabled = false;
       byId('story-button').onclick = () => openProfile(story.id);
       delete storySection.dataset.loading;
       storySection.removeAttribute('aria-busy');
@@ -789,19 +825,26 @@ function navigate(event) {
   const [view, query = ''] = target.split('?', 2);
   const params = new URLSearchParams(query);
   const next = views.includes(view) ? view : 'home';
-  const mapShortcut = next === 'insights' && params.get('tab') === 'map';
+  const rawSpecies = params.get('species');
+  const species = ['', 'cat', 'dog'].includes(rawSpecies) ? rawSpecies : undefined;
+  const hasTab = params.has('tab');
+  const insightsRoute = next === 'insights' && (hasTab || params.has('species'))
+    ? { tab: params.get('tab') || '', species: species ?? (hasTab ? '' : undefined) } : null;
   if (next === 'privacy-policy' && event?.oldURL && screen !== next) {
     byId('privacy-back').hash = new URL(event.oldURL).hash || '#home';
   }
   const route = {
     centreId: params.get('centre_id') || '',
-    species: ['cat', 'dog'].includes(params.get('species')) ? params.get('species') : '',
+    species: species || '',
   };
 
   if (next === screen) {
     if (animal) openProfile(animal, { fromDeepLink });
     else if (next === 'discover') ensureDiscover(route);
-    else if (mapShortcut) ensureInsights(true);
+    if (insightsRoute) {
+      ensureInsights(insightsRoute);
+      byId('app-content').scrollTop = 0;
+    }
     return;
   }
 
@@ -823,9 +866,9 @@ function navigate(event) {
   if (screen === 'discover') {
     ensureDiscover(route);
   } else if (screen === 'insights') {
-    ensureInsights(mapShortcut);
+    ensureInsights(insightsRoute);
   }
-  content.scrollTop = mapShortcut || route.centreId ? 0 : scrollPositions.get(screen) || 0;
+  content.scrollTop = insightsRoute || route.centreId ? 0 : scrollPositions.get(screen) || 0;
   if (screen === 'saved') refreshSaved();
   if (animal) openProfile(animal, { fromDeepLink });
 }
@@ -856,8 +899,8 @@ window.addEventListener('pageshow', event => {
   if (event.persisted && gatedSession) location.reload();
 });
 account.view(byId('account-root'), byId('account-footer'));
-for (const slot of document.querySelectorAll('[data-hero-icon]')) {
-  slot.innerHTML = ICONS[slot.dataset.heroIcon];
+for (const slot of document.querySelectorAll('[data-home-icon]')) {
+  slot.innerHTML = ICONS[slot.dataset.homeIcon];
 }
 mountArticles(byId('home-articles'));
 updatePhoneClock();

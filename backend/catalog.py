@@ -4,7 +4,9 @@ from collections import Counter, OrderedDict, defaultdict
 from datetime import date
 from functools import lru_cache
 from itertools import islice
+from math import isfinite
 from pathlib import Path
+from statistics import median
 from threading import RLock
 from time import monotonic
 from urllib.parse import urlsplit
@@ -14,7 +16,7 @@ from pymongo import MongoClient
 from .live_story import allowed as can_refresh_story, refresh_story
 from .previews import inline_photo_url
 from .stories import clean, snapshot_story
-from .waiting import waiting_fields
+from .waiting import iso, waiting_fields
 
 
 STATUS_LABELS = {
@@ -77,6 +79,40 @@ def public_contact_url(org):
         day = max((stamp[:10] for stamp in (row.get('observed_at_raw') or [])), default='')
         return day, row['source_type'] in {'機構官網', '机构官网'}
     return max(contacts, key=priority)['source_url']
+
+
+def latest_monthly_adoption(timeline):
+    latest = None
+    for row in reversed(timeline):
+        counts = {}
+        for species in SPECIES:
+            count = row.get(species)
+            if isinstance(count, (int, float)) and not isinstance(count, bool) and isfinite(count) and count >= 0:
+                counts[species] = count
+        if not counts:
+            continue
+        complete = len(counts) == len(SPECIES)
+        if complete or latest is None:
+            latest = dict(period=row['period'], month=int(row['period'][5:7]), publisher='香港拯救貓狗協會',
+                          cat=counts.get('cat'), dog=counts.get('dog'), total=sum(counts.values()))
+        if complete:
+            break
+    return latest
+
+
+def wait_summary(observations):
+    waits = []
+    for obs in observations:
+        days = waiting_fields(obs)['wait_days']
+        if days is not None:
+            waits.append((days, obs['listing_id'], obs.get('name')))
+    if not waits:
+        return None
+    waits.sort(key=lambda row: (-row[0], row[1]))
+    days_list = [row[0] for row in waits]
+    return dict(documented_count=len(waits), median_days=int(round(median(days_list))),
+                over_1000_count=sum(days >= 1000 for days in days_list),
+                max_days=waits[0][0], longest_name=waits[0][2] or None)
 
 
 def date_label(raw, fallback):
@@ -515,14 +551,22 @@ class Catalogue:
             counts = {species: self.db.observations.count_documents(self.query_filter(release, species=species)) for species in SPECIES}
             overview = dict(release_date=release['catalogue_as_of'], counts=counts, total_listed=sum(counts.values()),
                             organisation_count=len(self.organisation_options(release)), centre_count=self.db.centres.count_documents({}),
-                            hero_pets={'cat': None, 'dog': None}, hero_waiting=None, featured=None)
+                            hero_pets={'cat': None, 'dog': None}, hero_waiting=None, featured=None,
+                            latest_monthly_adoption=latest_monthly_adoption(self.timeline()[0]),
+                            wait_summary=wait_summary(self.db.observations.find(self.query_filter(release), {'source_evidence': 0})))
             if self.has_photo_archive():
                 pets = {species: self._hero_pet(release, species) for species in SPECIES}
                 overview.update(hero_pets=pets, hero_waiting=pets['dog'] or pets['cat'])
             case = self.detail(HERO_LISTING)
             if case:
                 overview['featured'] = {key: case[key] for key in ('id', 'name', 'species', 'photo_url', 'organisation', 'status_label', 'snapshot_date')}
-                overview['featured']['observations'] = [dict(date=row['date'], status_label=row['status_label']) for row in case['history']]
+                observations = [dict(date=row['date'], status_label=row['status_label']) for row in case['history']]
+                span_days = None
+                if len(observations) >= 2:
+                    first, last = iso(observations[0]['date']), iso(observations[-1]['date'])
+                    if first and last:
+                        span_days = max(1, (last - first).days)
+                overview['featured'].update(observations=observations, span_days=span_days)
             return overview
 
         return self.snapshot_memo(('overview',), build)

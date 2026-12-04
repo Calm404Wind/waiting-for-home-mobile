@@ -1,4 +1,6 @@
 export const ICONS = Object.freeze({
+  bulb: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.8 15.8c0-2-2.6-2.9-2.6-6.7a5.8 5.8 0 1 1 11.6 0c0 3.8-2.6 4.7-2.6 6.7Z"/><path d="M9.3 18.5h5.4M10.8 21h2.4m-2.9-11 1.7 2 1.7-2m-1.7 2v3.8"/></svg>',
+  upRight: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6M7.5 6H18v10.5"/></svg>',
   clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>',
   bars: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 5v14h16M8 7h11M8 11h7M8 15h4"/></svg>',
   trend: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 6-7 4 3 7-8m-5 0h5v5"/></svg>',

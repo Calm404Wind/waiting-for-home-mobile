@@ -1,6 +1,6 @@
-import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=38.1';
-import { ICONS } from './icons.js?v=38.1';
-import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=38.1';
+import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=39.1';
+import { ICONS } from './icons.js?v=39.1';
+import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=39.1';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const numberFormat = new Intl.NumberFormat('zh-HK');
@@ -1383,7 +1383,7 @@ function listingSample(root, scope, openProfile, api, filters) {
   load();
 }
 
-export function mountInsights(root, {api, openProfile, initialDashboard}) {
+export function mountInsights(root, {api, openProfile, initialDashboard, initialRoute = {}, onRouteChange}) {
   ensureStylesheet('/static/insights.css', 'waiting-for-home-insights-css').catch(() => {});
   const screen = node('section','mobile-insights');
   const header = node('header','mi-header');
@@ -1439,6 +1439,7 @@ export function mountInsights(root, {api, openProfile, initialDashboard}) {
     current = id;
     updateButtons();
     refresh();
+    onRouteChange?.({tab: current, species});
   }
   for (const [id,label,short,icon] of TAB_DEFS) {
     const tab = iconPill(icon,short,'mi-tab',() => showTab(id));
@@ -1475,6 +1476,7 @@ export function mountInsights(root, {api, openProfile, initialDashboard}) {
       clearActiveMap();
       updateButtons();
       refresh();
+      onRouteChange?.({tab: current, species});
     });
     filter.setAttribute('aria-label', label);
     filter.title = label;
@@ -1653,10 +1655,27 @@ export function mountInsights(root, {api, openProfile, initialDashboard}) {
       if (token === request) content.removeAttribute('aria-busy');
     }
   }
-  updateButtons();
-  refresh();
+  function setRoute({tab = '', species: nextSpecies} = {}, initial = false) {
+    const target = tab === 'waiting' ? 'outliers' : tab;
+    const nextTab = options.has(target) ? target : current;
+    const hasSpecies = speciesButtons.has(nextSpecies);
+    // Dashboard shortcuts cover the whole catalogue unless they name a species.
+    // Ordinary tab switches within the dashboard preserve the user's filters.
+    const resetFilters = hasSpecies && (nextSpecies !== species || organisation || centre || age || breed);
+    if (!initial && nextTab === current && !resetFilters) return;
+    if (resetFilters) {
+      if (nextSpecies !== species || organisation || centre) clearActiveMap();
+      species = nextSpecies;
+      organisation = centre = age = breed = '';
+    }
+    current = nextTab;
+    updateButtons();
+    refresh();
+  }
+  setRoute(initialRoute, true);
   return {
-    showMap() { showTab('map'); },
+    setRoute,
+    showMap() { setRoute({tab: 'map'}); },
     destroy() { request++; clearActiveMap(); resources.clear(); },
   };
 }

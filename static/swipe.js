@@ -1,14 +1,17 @@
-import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=38.1';
-import { ICONS } from './icons.js?v=38.1';
+import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=39.1';
+import { ICONS } from './icons.js?v=39.1';
 
 const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗']];
+const STORY_AFTER_PETS = 8;
+const UNDO_HOLD_MS = 1000;
+const UNDO_FADE_MS = 2000;
 const number = new Intl.NumberFormat('zh-HK');
 
 function button(label, className, onClick) {
   return makeButton(className, label, onClick);
 }
 
-export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, toggleSaved, onGuide, onShare, initialRoute = {}, initialPage = null }) {
+export function mountSwipe(root, { api, getOverview, openProfile, prefetchAnimal, isSaved, toggleSaved, onGuide, onShare, initialRoute = {}, initialPage = null }) {
   const scope = el('section', 'swipe-screen');
   scope.setAttribute('aria-label', '滑動探索領養');
   ensureStylesheet('/static/swipe.css', 'waiting-for-home-swipe-css').catch(() => {});
@@ -107,8 +110,10 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   root.replaceChildren(scope);
 
   let species = '', query = '', currentPage = 0, total = 0, nextIndex = 0;
+  let swipedPetsCount = 0, showingStoryInterstitial = false, storyInterstitialShown = false;
+  let storyReturnHash = '';
   let items = [], skippedStack = [], busy = false, disposed = false, requestId = 0, error = null;
-  let animating = false, saving = null, searchTimer, timer, undoTimer;
+  let animating = false, saving = null, searchTimer, timer, undoTimer, undoFade;
   let gridContainer = null, gridFooter = null, gridRenderedCount = 0, gridRequestId = -1, moreObserver = null;
   const covers = new Map();
   let backgroundPage = 0;
@@ -271,7 +276,10 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       sessionStorage.setItem(SWIPE_VIEW_MODE_KEY, viewMode);
     } catch {}
     syncModeButtons();
-    if (viewMode === 'grid') hideUndoToast();
+    if (viewMode === 'grid') {
+      showingStoryInterstitial = false;
+      hideUndoToast();
+    }
     else if (!seedRelease && nextIndex >= items.length && items.length > 0) nextIndex = items.length - 1;
     announced.textContent = viewMode === 'grid' ? '已切換至網格列表模式' : '已切換至滑卡模式';
     render();
@@ -282,25 +290,31 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   function hideUndoToast() {
     clearTimeout(undoTimer);
     undoToast.hidden = true;
+    undoFade?.cancel();
+    undoFade = null;
   }
 
   function showUndoToast(item) {
-    clearTimeout(undoTimer);
+    hideUndoToast();
     undoText.textContent = `已略過 ${item.name}`;
     undoBtn.setAttribute('aria-label', `復原已略過的 ${item.name}`);
     undoToast.hidden = false;
-    undoTimer = setTimeout(() => {
-      undoToast.hidden = true;
-    }, 6000);
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      undoFade = undoToast.animate?.([{ opacity: 1 }, { opacity: 0 }], {
+        delay: UNDO_HOLD_MS, duration: UNDO_FADE_MS, easing: 'linear', fill: 'forwards',
+      });
+    }
+    undoTimer = setTimeout(hideUndoToast, UNDO_HOLD_MS + UNDO_FADE_MS);
   }
 
   function undoSkip() {
-    if (animating || saving || !skippedStack.length) return;
+    if (animating || saving || showingStoryInterstitial || !skippedStack.length) return;
     const refocus = document.activeElement === undoBtn;
     const last = skippedStack.pop();
     hideUndoToast();
     shownId = '';
     nextIndex = last.index;
+    swipedPetsCount = Math.max(0, swipedPetsCount - 1);
     announced.textContent = `已復原 ${last.item.name}`;
     render();
     if (refocus) area.querySelector('.swipe-hit')?.focus({ preventScroll: true });
@@ -333,6 +347,13 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   ageFilter.addEventListener('change', () => start());
 
   function setRoute(route = {}, first = false) {
+    const resumeHash = storyReturnHash;
+    storyReturnHash = '';
+    if (resumeHash && !route.centreId && !route.species && location.hash === '#discover') {
+      // The bottom tab has no filters in its href. Resume the deck that opened the story.
+      history.replaceState(history.state, '', resumeHash);
+      return;
+    }
     const centre = route.centreId || '';
     const selected = ['cat', 'dog'].includes(route.species) ? route.species : '';
     if (!first && centre === routeCentre && selected === routeSpecies) return;
@@ -355,6 +376,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   }
 
   function start(transition = false) {
+    showingStoryInterstitial = false;
     requestId += 1;
     if (requestId > 1) releaseInitialCover();
     seedRelease = null;
@@ -491,7 +513,6 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
   }
 
   function depart(direction, item, card) {
-    animating = true;
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const departedIndex = nextIndex;
     if (shownId === item.id && deckIsVisible()) {
@@ -506,17 +527,29 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       hideUndoToast();
       if (!reducedMotion && deckIsVisible()) showSavePaws();
     }
+    animateExit(card, direction, () => {
+      nextIndex += 1;
+      swipedPetsCount += 1;
+      if (viewMode === 'deck' && swipedPetsCount === STORY_AFTER_PETS && !storyInterstitialShown && nextIndex < total) {
+        showingStoryInterstitial = true;
+        hideUndoToast();
+      }
+      if (nextIndex === items.length && nextIndex < total && !busy) load();
+      else render();
+      if (direction === 'left' && viewMode === 'deck' && !showingStoryInterstitial) showUndoToast(item);
+    });
+  }
+
+  function animateExit(card, direction, finish) {
+    animating = true;
     card.dataset.exit = direction;
     card.style.transform = `translateX(${direction === 'right' ? '110%' : '-110%'}) rotate(${direction === 'right' ? 14 : -14}deg)`;
     const active = requestId;
     timer = setTimeout(() => {
       if (disposed || active !== requestId) return;
       animating = false;
-      nextIndex += 1;
-      if (nextIndex === items.length && nextIndex < total && !busy) load();
-      else render();
-      if (direction === 'left') showUndoToast(item);
-    }, reducedMotion ? 0 : 220);
+      finish();
+    }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220);
   }
 
   function returnCard(card) {
@@ -546,7 +579,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     } finally {
       if (saving === active) saving = null;
     }
-    if (disposed || active.request !== requestId || active.index !== nextIndex || item.id !== items[nextIndex]?.id) return;
+    if (disposed || viewMode !== 'deck' || active.request !== requestId || active.index !== nextIndex || item.id !== items[nextIndex]?.id) return;
     if (result === true) depart('right', item, card);
     else {
       if (result === false) announced.textContent = `已取消收藏 ${item.name}`;
@@ -556,7 +589,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
 
   function move(direction, card) {
     const item = items[nextIndex];
-    if (animating || !item || !card) return;
+    if (animating || showingStoryInterstitial || viewMode !== 'deck' || !item || !card) return;
     if (saving) {
       returnCard(card);
       return;
@@ -570,9 +603,8 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     const card = el('article', 'swipe-card');
     card.dataset.listingId = item.id;
 
-    let ignoredClick = false;
-    const hit = button('', 'swipe-hit', event => {
-      if (animating || saving || (event.detail && ignoredClick)) return;
+    const hit = button('', 'swipe-hit', () => {
+      if (animating || saving) return;
       openProfile(item.id);
     });
     hit.setAttribute('aria-label', `查看 ${item.name} 的完整檔案，左方向鍵略過，右方向鍵收藏`);
@@ -676,12 +708,23 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       stack.append(image);
     }
     deck.append(stack, card);
+    bindDrag(card, direction => move(direction, card), reaction);
+    return { card, deck };
+  }
 
+  function bindDrag(card, leave, reaction = null) {
     let gesture = null;
+    let ignoredClick = false;
+    card.addEventListener('click', event => {
+      if (event.detail && ignoredClick) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }, true);
     card.addEventListener('pointerdown', event => {
       if (event.button !== 0 || !event.isPrimary || animating || saving) return;
-      if (event.target instanceof Element && event.target.closest('.pet-share-btn, .swipe-photo-retry')) return;
       ignoredClick = false;
+      if (event.target.closest('a, button:not(.swipe-hit)')) return;
       card.dataset.returning = 'false';
       gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, active: false };
     });
@@ -697,9 +740,11 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
         card.setPointerCapture(event.pointerId);
       }
       card.style.transform = `translate(${x}px, ${y * 0.16}px) rotate(${Math.max(-16, Math.min(16, x / 13))}deg)`;
-      reaction.textContent = x < 0 ? '略過' : '收藏';
-      reaction.dataset.side = x < 0 ? 'left' : 'right';
-      reaction.style.opacity = String(Math.min(1, Math.abs(x) / 94));
+      if (reaction) {
+        reaction.textContent = x < 0 ? '略過' : '收藏';
+        reaction.dataset.side = x < 0 ? 'left' : 'right';
+        reaction.style.opacity = String(Math.min(1, Math.abs(x) / 94));
+      }
     });
     // A browser fling after a handled horizontal drag can consume the user's next tap.
     card.addEventListener('touchmove', event => {
@@ -712,7 +757,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       gesture = null;
       card.dataset.dragging = 'false';
       if (card.hasPointerCapture(event.pointerId)) card.releasePointerCapture(event.pointerId);
-      if (ready) move(x < 0 ? 'left' : 'right', card);
+      if (ready) leave(x < 0 ? 'left' : 'right');
       else returnCard(card);
     };
     card.addEventListener('pointerup', event => end(event, false));
@@ -720,7 +765,75 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     card.addEventListener('pointerleave', () => {
       if (gesture && !gesture.active) gesture = null;
     });
-    return { card, deck };
+  }
+
+  async function fillStoryStatistic(stat) {
+    let overview;
+    try { overview = await getOverview?.(); } catch { /* The reader can continue even when the summary is unavailable. */ }
+    if (disposed || !stat.isConnected) return;
+    const summary = overview?.wait_summary;
+    stat.replaceChildren();
+    if (Number.isFinite(summary?.median_days) && summary.documented_count > 0) {
+      const value = el('p', 'swipe-story-value');
+      value.append(number.format(summary.median_days), el('span', '', ' 天'));
+      const sample = `整份名錄中，${number.format(summary.documented_count)} 隻貓狗有官網等待起點紀錄`;
+      const note = summary.over_1000_count > 0
+        ? `${sample}，其中 ${number.format(summary.over_1000_count)} 隻已等了 1,000 天或以上。`
+        : `${sample}。`;
+      stat.append(value, el('p', 'swipe-story-note', note));
+    } else {
+      const fallback = Number.isFinite(overview?.total_listed)
+        ? `名錄共有 ${number.format(overview.total_listed)} 則待領養檔案，暫無可計算的等待中位數。`
+        : '暫時未能顯示等待中位數。';
+      stat.append(el('p', 'swipe-story-note', fallback));
+    }
+    stat.removeAttribute('aria-busy');
+  }
+
+  function showStoryCard() {
+    if (area.querySelector('.is-story-card')) return;
+    storyInterstitialShown = true;
+    const card = el('article', 'swipe-card is-story-card');
+    card.tabIndex = -1;
+    const badge = el('span', 'swipe-story-badge');
+    badge.innerHTML = ICONS.paw;
+    badge.append('數據背後的故事');
+    const heading = el('h2', '', `你已經看了 ${number.format(swipedPetsCount)} 隻毛孩。你知道有紀錄的待領養毛孩，中位數已經等了多久嗎？`);
+    heading.id = 'swipe-story-heading';
+    card.setAttribute('aria-labelledby', heading.id);
+    const stat = el('div', 'swipe-story-stat');
+    stat.setAttribute('role', 'status');
+    stat.setAttribute('aria-busy', 'true');
+    stat.append(el('p', 'swipe-story-note', '正在讀取等待數據…'));
+    const details = el('a', 'swipe-story-cta', '查看完整等待與趨勢數據 ›');
+    details.href = '#insights?tab=outliers';
+    function dismiss(refocus) {
+      showingStoryInterstitial = false;
+      render();
+      if (refocus && deckIsVisible()) area.querySelector('.swipe-hit')?.focus({ preventScroll: true });
+    }
+    function leave(direction) {
+      if (!showingStoryInterstitial || animating) return;
+      animateExit(card, direction, () => dismiss(true));
+    }
+    details.addEventListener('click', event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      storyReturnHash = location.hash.startsWith('#discover?') ? location.hash : '';
+      dismiss(false);
+      location.hash = details.hash;
+    });
+    const skip = button('繼續看下一隻毛孩 →', 'swipe-story-skip', () => leave('left'));
+    card.append(badge, heading, stat, details, skip);
+    bindDrag(card, leave);
+    card.addEventListener('keydown', event => {
+      if (!['ArrowLeft', 'ArrowRight', 'Escape'].includes(event.key)) return;
+      event.preventDefault();
+      leave(event.key === 'ArrowRight' ? 'right' : 'left');
+    });
+    area.replaceChildren(card);
+    if (deckIsVisible()) card.focus({ preventScroll: true });
+    fillStoryStatistic(stat);
   }
 
   function syncGridSaveButton(btn, item) {
@@ -878,6 +991,13 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     gridRenderedCount = 0;
 
     const item = viewMode === 'deck' ? items[nextIndex] : null;
+    if (showingStoryInterstitial && item) {
+      actionDock.hidden = true;
+      progress.hidden = true;
+      showStoryCard();
+      return;
+    }
+    if (!item && !busy && !error) showingStoryInterstitial = false;
     const refocus = document.activeElement?.classList?.contains('swipe-hit') && area.contains(document.activeElement);
     progress.textContent = item
       ? `${number.format(nextIndex + 1)} / ${number.format(total)}`
@@ -909,7 +1029,11 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
     if (error) {
       empty.append(el('h2', '', '未能載入檔案'), el('p', '', error), button('重試', 'swipe-chip', () => load()));
     } else if (total) {
-      empty.append(el('h2', '', '已瀏覽這批檔案'), button('重新瀏覽', 'swipe-chip', () => start()));
+      empty.append(el('h2', '', '已瀏覽這批檔案'), button('重新瀏覽', 'swipe-chip', () => {
+        swipedPetsCount = 0;
+        storyInterstitialShown = false;
+        start();
+      }));
     } else {
       empty.append(el('h2', '', '找不到符合條件的檔案'), el('p', '', '可調整篩選或搜尋其他名字、機構或地區。'));
       if (query) empty.append(button('清除搜尋', 'swipe-chip', () => {
@@ -949,7 +1073,7 @@ export function mountSwipe(root, { api, openProfile, prefetchAnimal, isSaved, to
       disconnectObserver();
       clearTimeout(timer);
       clearTimeout(searchTimer);
-      clearTimeout(undoTimer);
+      hideUndoToast();
     },
   };
 }

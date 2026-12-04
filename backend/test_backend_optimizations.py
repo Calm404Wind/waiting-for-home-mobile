@@ -285,10 +285,19 @@ class BackendOptimizationsTest(unittest.TestCase):
 
     def test_snapshot_memoization_and_release_invalidation(self):
         first_overview = self.catalogue.overview()
+        self.assertEqual(first_overview['latest_monthly_adoption'], {
+            'period': '2026-10', 'month': 10, 'cat': 12, 'dog': None, 'total': 12, 'publisher': '香港拯救貓狗協會',
+        })
+        self.assertEqual(first_overview['wait_summary'], {
+            'documented_count': 1, 'median_days': 365, 'over_1000_count': 0, 'max_days': 365, 'longest_name': 'Verity',
+        })
+        self.assertIsNone(first_overview['featured']['span_days'])
         obs_calls_after_first = self.fake_db.observations.count_calls
+        find_calls = self.fake_db.observations.find_calls, self.fake_db.metrics.find_calls
         second_overview = self.catalogue.overview()
         self.assertEqual(first_overview, second_overview)
         self.assertEqual(self.fake_db.observations.count_calls, obs_calls_after_first)
+        self.assertEqual((self.fake_db.observations.find_calls, self.fake_db.metrics.find_calls), find_calls)
 
         first_dash = self.catalogue.dashboard('cat', '')
         dash_find_calls = self.fake_db.observations.find_calls
@@ -324,6 +333,35 @@ class BackendOptimizationsTest(unittest.TestCase):
         refreshed = self.catalogue.overview()
         self.assertEqual(refreshed['release_date'], '2026-12-01')
         self.assertGreater(self.fake_db.observations.count_calls, obs_calls_after_first)
+
+    def test_overview_prefers_complete_month_and_counts_only_current_listed_waits(self):
+        metric = self.fake_db.metrics.docs[0]
+        for month, species, value in [('2026-09', 'cat', 0), ('2026-09', 'dog', 5), ('2026-11', 'dog', None)]:
+            self.fake_db.metrics.insert_one(dict(metric, period_label=month, species=species, value=value))
+
+        hero, cat, dog = self.fake_db.observations.docs
+        for obs in (cat, dog):
+            start = (datetime.fromisoformat(obs['snapshot_date']).date() - timedelta(days=1000)).isoformat()
+            obs['intake_at'] = {'from': start, 'to': start}
+        self.fake_db.observations.insert_one(dict(hero, _id='previous', run_id='run_oct', snapshot_date='2026-10-20'))
+        self.fake_db.observations.insert_one(dict(dog, _id='adopted', listing_id='not_listed', adoption_status='adopted'))
+
+        overview = self.catalogue.overview()
+        self.assertEqual(overview['latest_monthly_adoption'], {
+            'period': '2026-09', 'month': 9, 'cat': 0, 'dog': 5, 'total': 5, 'publisher': '香港拯救貓狗協會',
+        })
+        # The two longest waits tie; Bobo's listing ID precedes Mochi's.
+        self.assertEqual(overview['wait_summary'], {
+            'documented_count': 3, 'median_days': 1000, 'over_1000_count': 2, 'max_days': 1000, 'longest_name': 'Bobo',
+        })
+        self.assertEqual(overview['featured']['span_days'], 34)
+
+    def test_overview_handles_missing_dates_and_unreported_months(self):
+        self.fake_db.observations.docs[0]['source_values_raw'] = {}
+        self.fake_db.metrics.docs[0]['value'] = None
+        overview = self.catalogue.overview()
+        self.assertIsNone(overview['latest_monthly_adoption'])
+        self.assertIsNone(overview['wait_summary'])
 
     def test_media_file_positive_only_cache_and_path_traversal_guard(self):
         # Before photo pack is unpacked, None is returned and NOT cached

@@ -202,6 +202,56 @@
   transition: transform .2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.swipe-card.is-story-card {
+  display: grid;
+  justify-items: start;
+  align-content: center;
+  gap: clamp(8px, 1.7svh, 16px);
+  min-height: min(390px, 56svh);
+  padding: clamp(16px, 4vw, 26px);
+  border-color: #e8c7a6;
+  background: linear-gradient(140deg, #fff8eb, #fae3c9);
+}
+.is-story-card:focus-visible { outline: 3px solid var(--app-accent); outline-offset: -4px; }
+.swipe-story-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  background: #fae1c2;
+  padding: 3px 10px;
+  color: #85451f;
+  font-size: .76rem;
+  font-weight: 700;
+}
+.swipe-story-badge svg { width: 15px; height: 15px; }
+.is-story-card h2 {
+  font: 900 clamp(1.05rem, 4.5vw, 1.32rem)/1.44 var(--app-display);
+  letter-spacing: -.02em;
+}
+.swipe-story-value {
+  color: #933f24;
+  font-weight: 900;
+  font-size: clamp(2.85rem, 12vw, 4.75rem);
+  line-height: 1.08;
+  font-variant-numeric: tabular-nums;
+}
+.swipe-story-value span { font-size: .42em; }
+.swipe-story-stat p + p { margin-top: 6px; }
+.swipe-story-note { font-size: .86rem; line-height: 1.5; color: var(--deck-ink); }
+.swipe-story-cta, .swipe-story-skip {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 14px;
+  border: 0;
+  border-radius: 14px;
+  font-weight: 700;
+}
+.swipe-story-cta { background: var(--app-accent); color: #fffaf3; text-decoration: none; }
+.swipe-screen .swipe-story-skip { background: transparent; color: var(--app-accent); font-size: .86rem; }
+
 .swipe-hit {
   position: absolute;
   inset: 0;
