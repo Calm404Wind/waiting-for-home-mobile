@@ -1,7 +1,7 @@
-import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=40.2';
-import { createAccount } from './account.js?v=40.2';
-import { ICONS } from './icons.js?v=40.2';
-import { mountArticles, openGuide } from './learn.js?v=40.2';
+import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=41.0.1';
+import { createAccount } from './account.js?v=41.0.1';
+import { ICONS } from './icons.js?v=41.0.1';
+import { mountArticles, openGuide } from './learn.js?v=41.0.1';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
@@ -307,9 +307,6 @@ function refreshAccount(user, previousId) {
     clearSwipeSession();
     if (screen === 'discover') ensureDiscover(latestDiscoverRoute);
   }
-  const count = favorites().length;
-  byId('header-count').textContent = String(count);
-  byId('header-count').hidden = count < 1;
   updateGreeting();
   refreshSaved();
   swipeView?.refreshSaved();
@@ -907,12 +904,15 @@ function navigate(event) {
   }
 
   const content = byId('app-content');
+  if (screen === 'insights') {
+    byId('insights').querySelector('.mi-chart-dialog[open]')?.close();
+  }
   if (screen) scrollPositions.set(screen, content.scrollTop);
   screen = next;
   if (screen !== 'discover') clearDiscoverWarmup();
   for (const viewName of views) byId(viewName).hidden = screen !== viewName;
   swipeView?.setActive();
-  const activeTab = screen === 'privacy-policy' ? 'account' : screen;
+  const activeTab = ['saved', 'privacy-policy'].includes(screen) ? 'account' : screen;
   for (const tab of document.querySelectorAll('[data-screen]')) {
     if (tab.dataset.screen === activeTab) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');

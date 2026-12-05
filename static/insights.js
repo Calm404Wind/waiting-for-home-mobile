@@ -1,6 +1,7 @@
-import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=40.2';
-import { ICONS } from './icons.js?v=40.2';
-import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=40.2';
+import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=41.0.1';
+import { ICONS } from './icons.js?v=41.0.1';
+import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=41.0.1';
+import { flowPathCounts, flowSnapshotDates } from './flow-paths.js?v=41.0.1';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const numberFormat = new Intl.NumberFormat('zh-HK');
@@ -91,6 +92,37 @@ function source(label, value) {
 function finite(value) { return typeof value === 'number' && Number.isFinite(value); }
 function format(value) { return finite(value) ? numberFormat.format(value) : '—'; }
 
+function withChartFullscreen(block) {
+  const heading = block.querySelector('h3');
+  const header = node('header', 'mi-chart-head');
+  const content = node('div', 'mi-chart-body');
+  const dialog = node('dialog', 'mi-fullscreen-dialog mi-chart-dialog');
+  const title = heading.textContent;
+  dialog.setAttribute('aria-label', title);
+  const toolbar = node('header', 'mi-chart-head');
+  const close = button('mi-chart-action', '✕ 關閉', () => dialog.close());
+  toolbar.append(node('h3', '', title), close);
+  dialog.append(toolbar);
+
+  const expand = button('mi-chart-action', '⤢ 放大', () => {
+    dialog.append(content);
+    dialog.showModal();
+    close.focus({preventScroll: true});
+  });
+  expand.setAttribute('aria-haspopup', 'dialog');
+  expand.setAttribute('aria-label', '放大圖表：' + title);
+  header.append(heading, expand);
+  content.append(...block.childNodes);
+  block.append(header, content, dialog);
+  dialog.addEventListener('close', () => {
+    block.insertBefore(content, dialog);
+    if (expand.isConnected && !expand.closest('[hidden]') && !document.querySelector('dialog[open]')) {
+      expand.focus({preventScroll: true});
+    }
+  });
+  return block;
+}
+
 function panel(title, detail) {
   const block = node('section', 'mi-panel');
   block.append(node('h3', '', title));
@@ -121,16 +153,21 @@ function districtMap(points, onCentre) {
   image.append(terrain);
   const markers = new Map();
   const maximum = Math.max(1, ...points.map(point => point.count));
-  for (const point of [...points].sort((first, second) => second.count - first.count)) {
+  const projected = points.map(point => {
     const [centre] = point.entries;
     const [x, y] = project(centre.longitude, centre.latitude);
-    const radius = point.count ? 6 + Math.sqrt(point.count / maximum) * 7 : 4.5;
+    return {point, x, y};
+  }).sort((first, second) => second.point.count - first.point.count);
+  for (const location of projected) {
+    const {point, x, y} = location;
+    const radius = point.count ? 8 + Math.sqrt(point.count / maximum) * 7 : 4.5;
     const count = point.count ? format(point.count) + ' 則待領養檔案' : '尚無可對應的檔案';
     const marker = drawing('g', {class:point.count ? 'mi-marker' : 'mi-marker mi-empty',
       transform:`translate(${x} ${y})`, tabindex:'0', role:'button', 'aria-pressed':'false',
       'aria-label':point.name + '，' + count});
     marker.append(drawing('title', {}, point.name + ' · ' + count),
-      drawing('circle', {r:Math.max(10, radius), fill:'transparent'}), drawing('circle', {r:radius, class:'mi-marker-bubble'}));
+      drawing('path', {d:scatterHitRegion(location, projected), fill:'transparent'}),
+      drawing('circle', {r:radius, class:'mi-marker-bubble', 'pointer-events':'none'}));
     if (point.count) marker.append(drawing('text', {x:0,y:0}, format(point.count)));
     marker.addEventListener('click', () => onCentre(point.id));
     marker.addEventListener('keydown', event => {
@@ -145,7 +182,7 @@ function districtMap(points, onCentre) {
   return {image, markers, terrain};
 }
 
-function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
+function centreMap(data, selectedCentre, onCentre, api, species, viewListings, offerExample) {
   const block = node('section', 'mi-panel');
   const centres = data.centres || [];
   const located = centres.filter(item => finite(item.longitude) && finite(item.latitude));
@@ -164,6 +201,13 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
     count: entries.reduce((total, entry) => total + entry.count, 0),
   }));
   const shared = new Map(points.filter(point => point.entries.length > 1).map(point => [point.id, point]));
+  // An example is a real single-site centre. A shared coordinate represents
+  // several centres and its combined count cannot select one of their cards.
+  const example = !selectedCentre && offerExample
+    ? points.filter(point => point.entries.length === 1 && point.count > 0)
+      .reduce((best, point) => !best || point.count > best.count ? point : best, null)
+    : null;
+  const initialCentre = selectedCentre || example?.id || '';
 
   const head = node('div', 'mi-map-head');
   head.append(node('h3', '', '尋找小動物'));
@@ -186,7 +230,7 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
 
   const choices = select('mi-select mi-centre-choice', '選擇公開領養中心',
     [['', '選擇領養中心'], ...[...shared].map(([id, point]) => [id, point.name]),
-      ...centres.map(centre => [centre.id, centre.name + '（' + format(centre.count) + ' 則）'])], selectedCentre, onCentre);
+      ...centres.map(centre => [centre.id, centre.name + '（' + format(centre.count) + ' 則）'])], initialCentre, onCentre);
   if (centres.length) block.append(choices);
   const boundarySource = source('行政區邊界來源 ↗', data.districts_source_url);
   if (boundarySource) {
@@ -204,7 +248,8 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
   block.append(card);
 
   const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  let selected = selectedCentre;
+  let selected = initialCentre;
+  let focusSelection = Boolean(selectedCentre);
   let gmap = null;
   let street = null;
   let fallbackStarted = false;
@@ -223,12 +268,6 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
         bounds.extend({ lat: c.latitude, lng: c.longitude });
       }
       gmap.fitBounds(bounds, { top: 44, right: 32, bottom: 32, left: 32 });
-      return;
-    }
-    if (points.length === 1) {
-      const [c] = points[0].entries;
-      gmap.setCenter({ lat: c.latitude, lng: c.longitude });
-      gmap.setZoom(13);
       return;
     }
     gmap.setCenter(HK_CENTER);
@@ -337,6 +376,8 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
       showNotice('');
       street = createStreetMap(streetCanvas, points, selected,
         point => makePin(point, () => onCentre(point.id)), useAtlas, showNotice);
+      if (focusSelection) focusSelectedPoint(selected);
+      else if (!example) fitAllPoints();
     } catch {
       useAtlas();
     }
@@ -400,8 +441,8 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
       }
 
       syncMarkersSelection(selected);
-      if (selected) focusSelectedPoint(selected);
-      else fitAllPoints();
+      if (focusSelection) focusSelectedPoint(selected);
+      else if (!example) fitAllPoints();
     })
     .catch(useStreetMap)
     .finally(() => clearTimeout(fallbackTimer));
@@ -487,6 +528,7 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
     syncMarkersSelection(id);
     showCentre(id);
     if (changed) {
+      focusSelection = Boolean(id);
       if (id) {
         focusSelectedPoint(id);
         if (animate && !card.hidden) {
@@ -513,8 +555,8 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
     if (gmap) window.google?.maps?.event?.trigger?.(gmap, 'resize');
   }
 
-  update(selectedCentre, { animate: false });
-  return { block, update, shared, resize, destroy };
+  update(initialCentre, { animate: false });
+  return { block, initialCentre, update, shared, resize, destroy };
 }
 
 function takeawayBanner(kicker, lead, sub = '', icon = '') {
@@ -550,9 +592,11 @@ function ageChart(data, selectedAge, onAge) {
     const bar = button('mi-age','',() => onAge(age.key));
     bar.dataset.ageKey = age.key;
     bar.setAttribute('aria-pressed',String(age.key === selectedAge));
-    bar.setAttribute('aria-label',`${age.label}，${format(age.count)} 則檔案`);
+    const percent = totalCount ? Math.round(age.count * 100 / totalCount) : 0;
+    const countLabel = `${format(age.count)} ${age.key === 'group' ? '則' : '隻'}（${percent}%）`;
+    bar.setAttribute('aria-label', `${age.label}，${countLabel}`);
     const row = node('span','mi-age-row');
-    row.append(node('span','',age.label),node('strong','',format(age.count)));
+    row.append(node('span','',age.label),node('strong','',countLabel));
     const track = node('span','mi-age-track');
     track.setAttribute('aria-hidden','true');
     const fill = node('i');
@@ -614,7 +658,7 @@ function deterministicJitter(id) {
 // A point owns the part of its touch target closer to it than to any neighbour.
 // Coordinates are local to the point so the path works at every SVG scale.
 function scatterHitRegion(point, points) {
-  const reach = 18;
+  const reach = 24;
   let polygon = [[-reach, -reach], [reach, -reach], [reach, reach], [-reach, reach]];
   for (const other of points) {
     if (other === point) continue;
@@ -738,12 +782,6 @@ function openStorySheet(item, openProfile, api) {
 function enableWaitRailDrag(rail, outliers, nearestId, onSelect) {
   rail.classList.add('is-draggable');
   let swallowClick = false;
-  let snapTimer;
-  function restoreSnap() {
-    clearTimeout(snapTimer);
-    rail.removeEventListener('scrollend', restoreSnap);
-    rail.classList.remove('is-dragging');
-  }
   rail.addEventListener('dragstart', event => event.preventDefault());
   rail.addEventListener('click', event => {
     if (swallowClick && event.detail > 0) {
@@ -753,7 +791,6 @@ function enableWaitRailDrag(rail, outliers, nearestId, onSelect) {
   }, true);
   rail.addEventListener('pointerdown', down => {
     if (!down.isPrimary) return;
-    restoreSnap();
     swallowClick = false;
     // Touch and trackpad scrolling already support momentum and scroll snap.
     if (down.pointerType !== 'mouse' || down.button !== 0 || rail.scrollWidth <= rail.clientWidth) return;
@@ -789,15 +826,9 @@ function enableWaitRailDrag(rail, outliers, nearestId, onSelect) {
         targetId = outliers[startIndex - Math.sign(dx)]?.id || targetId;
       }
       if (rail.hasPointerCapture(down.pointerId)) rail.releasePointerCapture(down.pointerId);
-      const scroll = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-      if (scroll === 'smooth') {
-        // Keep native snap out of the way until our centering scroll settles.
-        rail.addEventListener('scrollend', restoreSnap, {once: true});
-        snapTimer = setTimeout(restoreSnap, 340);
-      } else {
-        restoreSnap();
-      }
-      onSelect(targetId, scroll);
+      // Settle at the intended card before handing control back to native snap.
+      onSelect(targetId, 'instant');
+      rail.classList.remove('is-dragging');
     }
 
     window.addEventListener('pointermove', move, options);
@@ -810,16 +841,24 @@ function enableWaitRailDrag(rail, outliers, nearestId, onSelect) {
 
 function waitShowcase(outliers, species, onSelect, onStory) {
   const section = node('section', 'mi-wait-showcase');
+  const heading = node('div', 'mi-wait-heading');
   const kicker = node('h4', 'mi-wait-kicker', '在數據背後，牠們仍在等待一個家');
   const counter = node('span', 'mi-wait-count');
-  kicker.append(counter);
+  let lastOutlierId = outliers[0]?.id;
+  const back = button('mi-wait-back', `返回等最久前 ${outliers.length} 名`, () => {
+    onSelect(lastOutlierId, 'instant');
+    rail.focus({preventScroll: true});
+  });
+  back.hidden = true;
+  heading.append(kicker, counter, back);
   const rail = node('div', 'mi-wait-rail');
   rail.tabIndex = 0;
   rail.setAttribute('role', 'group');
   rail.setAttribute('aria-label', '等待領養的動物卡片');
-  section.append(kicker, rail);
-  const cards = new Map();
-  for (const item of outliers) {
+  const individual = node('div', 'mi-wait-individual');
+  individual.hidden = true;
+  section.append(heading, rail, individual);
+  function makeCard(item) {
     const name = item.name || '名稱未公佈';
     const card = node('article', 'mi-wait-pet-card');
     card.dataset.listingId = item.id;
@@ -848,8 +887,14 @@ function waitShowcase(outliers, species, onSelect, onStory) {
     actions.append(explore, story);
     body.append(actions);
     card.append(photo, body);
-    rail.append(card);
+    return card;
+  }
+
+  const cards = new Map();
+  for (const item of outliers) {
+    const card = makeCard(item);
     cards.set(item.id, card);
+    rail.append(card);
   }
 
   let frame = 0, scrollTarget = '';
@@ -879,13 +924,29 @@ function waitShowcase(outliers, species, onSelect, onStory) {
   for (const type of ['pointerdown', 'wheel', 'keydown']) {
     rail.addEventListener(type, () => { scrollTarget = ''; }, {passive:true});
   }
-  return {section, select(id, scroll) {
+  return {section, select(item, scroll) {
+    const id = item.id;
     const card = cards.get(id);
+    rail.hidden = counter.hidden = !card;
+    individual.hidden = Boolean(card);
+    back.hidden = Boolean(card) || !cards.size;
     for (const [key, element] of cards) {
       element.classList.toggle('is-selected', key === id);
       if (key === id) element.setAttribute('aria-current', 'true');
       else element.removeAttribute('aria-current');
     }
+    if (!card) {
+      scrollTarget = '';
+      if (individual.firstElementChild?.dataset.listingId !== id) {
+        const selected = makeCard(item);
+        selected.classList.add('is-selected');
+        selected.setAttribute('aria-current', 'true');
+        individual.replaceChildren(selected);
+      }
+      return;
+    }
+    individual.replaceChildren();
+    lastOutlierId = id;
     counter.textContent = `${outliers.findIndex(item => item.id === id) + 1} / ${cards.size}`;
     if (!scroll || !rail.clientWidth) return;
     scrollTarget = id;
@@ -912,15 +973,13 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
   }
 
   const outliers = points.filter(item => item.is_outlier);
-  let selectedOutlierId = outliers[0]?.id;
-  let showcase;
-  const outlierMarks = new Map();
+  const marks = new Map();
   const width = 344;
-  const height = 212;
-  const top = 14;
-  const bottom = 176;
-  const left = 44;
-  const right = 332;
+  const height = 304;
+  const top = 18;
+  const bottom = 262;
+  const left = 58;
+  const right = 334;
   const plotW = right - left;
   const laneW = plotW / AGE_BAND_COLUMNS.length;
 
@@ -942,7 +1001,7 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
     const placed = [];
     for (const item of sorted) {
       const py = yScale(item.wait_days);
-      const radius = item.is_outlier ? 10.5 : 4.5;
+      const radius = item.is_outlier ? 12 : 5.8;
       const maxSpread = Math.floor(laneW / 2 - radius - 2);
       const preferred = deterministicJitter(item.id) * maxSpread * 2;
       let bestGap = -Infinity, bestOffset = 0;
@@ -990,6 +1049,12 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
   for (let i = 0; i <= tickCount; i++) {
     const val = i * step;
     const y = yScale(val);
+    const tick = drawing('text', {x: left - 6, y: y + (val ? -1 : 4), 'text-anchor': 'end'}, format(val));
+    if (val) {
+      const years = val / 365.25;
+      const elapsed = years >= 3 ? `${Math.floor(years)}年+` : years >= 1 ? `約${Math.round(years)}年` : `約${Math.round(val / 30.44)}月`;
+      tick.append(drawing('tspan', {x: left - 6, dy: 13.5}, `(${elapsed})`));
+    }
     graph.append(
       drawing('line', {
         x1: left,
@@ -998,10 +1063,19 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
         y2: y,
         class: i === 0 ? 'mi-scatter-axis' : 'mi-scatter-grid',
       }),
-      drawing('text', { x: left - 6, y: y + 3.5, 'text-anchor': 'end' }, format(val)),
+      tick,
     );
   }
   graph.append(drawing('line', { x1: left, x2: left, y1: top, y2: bottom, class: 'mi-scatter-axis' }));
+
+  const sortedDays = points.map(item => item.wait_days).sort((a, b) => a - b);
+  const middle = Math.floor(sortedDays.length / 2);
+  const median = sortedDays.length % 2 ? sortedDays[middle] : (sortedDays[middle - 1] + sortedDays[middle]) / 2;
+  graph.append(
+    drawing('line', {x1: left, x2: right, y1: yScale(median), y2: yScale(median), class: 'mi-scatter-median'}),
+    drawing('line', {x1: left, x2: left + 18, y1: 12, y2: 12, class: 'mi-scatter-median'}),
+    drawing('text', {x: left + 22, y: 16, class: 'mi-scatter-median-label'}, `中位數 ${format(median)} 天`),
+  );
 
   // X-axis age band labels
   for (const [idx, col] of AGE_BAND_COLUMNS.entries()) {
@@ -1028,30 +1102,23 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
     else tooltip.hidden = true;
   }
 
-  function highlight(entry, {scroll = null, showTooltip = false, syncPicker = false} = {}) {
-    selectedOutlierId = entry.item.id;
-    for (const [id, mark] of outlierMarks) {
-      mark.classList.toggle('is-selected', id === selectedOutlierId);
-      mark.setAttribute('aria-pressed', String(id === selectedOutlierId));
+  function highlight(entry, {scroll = null, showTooltip = false} = {}) {
+    for (const [id, mark] of marks) {
+      const selected = id === entry.item.id;
+      mark.classList.toggle('is-selected', selected);
+      mark.setAttribute('aria-pressed', String(selected));
     }
-    if (syncPicker) picker.value = selectedOutlierId;
-    showcase.select(selectedOutlierId, scroll);
+    showcase.select(entry.item, scroll);
     if (showTooltip) {
       pinned = entry;
       showTip(entry);
-    } else if (pinned && pinned.item.id !== selectedOutlierId) {
+    } else if (pinned && pinned !== entry) {
       hideTip(true);
     }
   }
-  function activate(entry, toggleTip = true) {
-    if (entry.item.is_outlier) {
-      const scroll = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-      highlight(entry, {scroll, showTooltip: true, syncPicker: true});
-    } else {
-      picker.value = entry.item.id;
-      pinned = toggleTip && pinned === entry ? null : entry;
-      hideTip();
-    }
+  function activate(entry) {
+    const scroll = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+    highlight(entry, {scroll, showTooltip: true});
   }
 
   // Render normal points first, then red outlier points on top
@@ -1064,9 +1131,7 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
   for (const entry of ordered) {
     const { item, x, y } = entry;
     const isOutlier = Boolean(item.is_outlier);
-    const label = isOutlier
-      ? `${item.name}，距記錄起點 ${elapsedLabel(item)}，選取毛孩卡片`
-      : `${item.name}，距記錄起點 ${elapsedLabel(item)}`;
+    const label = `${item.name}，距記錄起點 ${elapsedLabel(item)}，選取毛孩卡片`;
 
     const mark = drawing('g', {
       class: `mi-scatter-dot${isOutlier ? ' is-outlier' : ''}`,
@@ -1080,15 +1145,15 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
     });
 
     mark.append(drawing('path', {d: scatterHitRegion(entry, positioned), fill: 'transparent'}));
+    marks.set(item.id, mark);
 
     if (isOutlier) {
-      outlierMarks.set(item.id, mark);
       const face = drawing('g', {class: 'mi-dot-face', transform: 'translate(-8 -8)'});
       face.innerHTML = item.species === 'cat' ? ICONS.cat : item.species === 'dog' ? ICONS.dog : ICONS.paw;
       face.firstElementChild.setAttribute('width', '16');
       face.firstElementChild.setAttribute('height', '16');
       mark.append(
-        drawing('circle', { r: 13.5, fill: 'rgba(201, 59, 43, 0.14)', class: 'mi-dot-halo' }),
+        drawing('circle', { r: 15.5, fill: 'rgba(201, 59, 43, 0.14)', class: 'mi-dot-halo' }),
         drawing('circle', {
           r: entry.radius,
           fill: '#c93b2b',
@@ -1100,6 +1165,7 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
       );
     } else {
       mark.append(
+        drawing('circle', {r: 9, fill: 'transparent', class: 'mi-dot-halo'}),
         drawing('circle', {
           r: entry.radius,
           fill: '#bfa592',
@@ -1145,28 +1211,18 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
     activate(entry);
   });
   wrap.append(graph, tooltip);
-  const pickerLabel = '選擇你想查看的動物';
-  const byName = [...points].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh-HK', {numeric: true}));
   const byId = new Map(positioned.map(entry => [entry.item.id, entry]));
-  const choices = byName.map(item => [item.id, `${item.name} · ${elapsedLabel(item)}`]);
-  const picker = select('mi-select mi-scatter-picker', pickerLabel, [['', pickerLabel], ...choices], '', id => {
-    const entry = byId.get(id);
-    if (entry) activate(entry, false);
-    else hideTip(true);
+  const selectCard = (id, scroll = null) => highlight(byId.get(id), {scroll});
+  const showcase = waitShowcase(outliers, currentSpecies, selectCard, item => {
+    hideTip(true);
+    selectCard(item.id);
+    openStorySheet(item, openProfile, api);
   });
-  const toolbar = node('div', 'mi-scatter-toolbar');
-  toolbar.append(node('strong', '', '已等待天數'), picker);
-  block.append(toolbar, wrap);
-  if (outliers.length) {
-    const selectCard = (id, scroll = null) => highlight(byId.get(id), {scroll, showTooltip: false, syncPicker: false});
-    showcase = waitShowcase(outliers, currentSpecies, selectCard, item => {
-      hideTip(true);
-      selectCard(item.id);
-      openStorySheet(item, openProfile, api);
-    });
-    block.append(showcase.section);
-    selectCard(selectedOutlierId);
-  }
+  const legend = node('p', 'mi-scatter-legend', outliers.length
+    ? `紅點頭像＝等最久前 ${outliers.length} 名 · 輕點圖中任一圓點認識牠`
+    : '輕點圖中任一圓點認識牠');
+  block.append(legend, wrap, showcase.section);
+  selectCard((outliers[0] || points[0]).id);
   return block;
 }
 
@@ -1191,46 +1247,101 @@ function flowColor(breed) {
   return '#947587';
 }
 
-function flowLayout(levels, links) {
-  const top = 28;
-  const gap = 20;
-  const height = Math.max(196,top + Math.max(...levels.map(items => items.length)) * 34 + 34);
-  const inner = height - top - 14;
-  const widths = [10,12,10];
-  const x = [8,166,326];
-  const items = levels.flat();
-  const byId = new Map(items.map(item => [item.id,item]));
-  for (const item of items) {
-    const entering = links.filter(link => link.target === item.id).reduce((sum,link) => sum+link.value,0);
-    const leaving = links.filter(link => link.source === item.id).reduce((sum,link) => sum+link.value,0);
-    item.amount = Math.max(entering,leaving);
-  }
-  const totals = levels.map(entries => entries.reduce((sum,item) => sum+item.amount,0));
-  const scale = Math.min(...levels.map((entries,index) => entries.length ? (inner-gap*(entries.length-1))/totals[index] : Infinity));
-  for (const [index, entries] of levels.entries()) {
-    let y = top+(inner-scale*totals[index]-gap*Math.max(0,entries.length-1))/2;
-    for (const item of entries) {
-      const rawSize = item.amount*scale;
-      item.x = x[index];
-      item.y = y;
-      item.width = widths[index];
-      item.size = rawSize;
-      item.tall = Math.max(8,rawSize);
-      item.input = y;
-      item.output = y;
-      y += rawSize+gap;
+// The API contains adjacent margins. Only use archived three-stage paths if
+// their dates and every margin match the currently filtered live response.
+function flowRoutes(flow, links, species, organisation) {
+  const segments = links.map(link => ({ids: [link.source, link.target], breedGroup: link.breedGroup, value: link.value}));
+  if (flow.observed_range !== flowSnapshotDates.join(' → ')) return segments;
+  const routes = new Map();
+  const margins = new Map();
+  for (const [org, kind, first, breed, last, count] of flowPathCounts) {
+    if ((organisation && org !== organisation) || (species && species !== kind)) continue;
+    const ids = [`first:${first}`, `breed:${breed}`, `last:${last}`];
+    const key = ids.join('/');
+    if (!routes.has(key)) routes.set(key, {ids, breedGroup: breed, value: 0});
+    routes.get(key).value += count;
+    for (const pair of [ids.slice(0, 2), ids.slice(1)]) {
+      const edge = pair.join('/');
+      margins.set(edge, (margins.get(edge) || 0) + count);
     }
   }
-  for (const edge of links) {
-    const start = byId.get(edge.source), end = byId.get(edge.target);
-    const width = edge.value*scale;
-    const left = start.x+start.width, right = end.x, middle = (left+right)/2;
-    const sy = start.output+width/2, ey = end.input+width/2;
-    edge.draw = { d:`M${left},${sy} C${middle},${sy} ${middle},${ey} ${right},${ey}`, width };
-    start.output += width;
-    end.input += width;
+  return margins.size === links.length && links.every(link => margins.get(`${link.source}/${link.target}`) === link.value)
+    ? [...routes.values()] : segments;
+}
+
+function flowLayout(levels, links, routes) {
+  const top = 32, gap = 24;
+  const height = Math.max(280, top + Math.max(...levels.map(items => items.length)) * 48 + 44);
+  const inner = height - top - 16;
+  const widths = [14, 16, 14], x = [6, 164, 324];
+  const items = levels.flat();
+  const byId = new Map(items.map(item => [item.id, item]));
+  for (const item of items) {
+    const entering = links.filter(link => link.target === item.id).reduce((sum, link) => sum + link.value, 0);
+    const leaving = links.filter(link => link.source === item.id).reduce((sum, link) => sum + link.value, 0);
+    item.amount = Math.max(entering, leaving);
   }
-  return {height,items};
+
+  // Reserve the minimum node thickness before allocating the remaining
+  // space proportionally; even a single adoption has its own touch lane.
+  const scale = Math.min(...levels.map(entries => {
+    let available = inner - gap * (entries.length - 1);
+    let total = entries.reduce((sum, item) => sum + item.amount, 0);
+    for (const item of [...entries].sort((a, b) => a.amount - b.amount)) {
+      if (item.amount * available / total >= 20) break;
+      available -= 20;
+      total -= item.amount;
+    }
+    return available / total;
+  }));
+  levels.forEach((entries, column) => {
+    const sum = entries.reduce((n, item) => n + Math.max(20, item.amount * scale), 0);
+    let y = top + (inner - sum - gap * (entries.length - 1)) / 2;
+    for (const item of entries) {
+      const rawSize = item.amount * scale;
+      item.tall = Math.max(20, rawSize);
+      Object.assign(item, {x: x[column], width: widths[column], y, mid: y + item.tall / 2});
+      item.input = item.output = item.mid - rawSize / 2;
+      y += item.tall + gap;
+    }
+    // 47 viewBox units still give a 44px target in a 375px viewport.
+    // Divide only the space between neighbours, keeping both bars clickable.
+    const half = item => Math.max(23.5, item.tall / 2 + 2);
+    const boundaries = entries.slice(1).map((entry, i) => {
+      const previous = entries[i];
+      if (entry.mid - previous.mid < 44) return (previous.mid + entry.mid) / 2;
+      return (previous.mid + half(previous) + entry.mid - half(entry)) / 2;
+    });
+    entries.forEach((item, i) => {
+      const lower = i ? boundaries[i - 1] : 0, upper = boundaries[i] ?? height;
+      const size = Math.min(2 * half(item), upper - lower);
+      item.hitY = Math.max(lower, Math.min(item.mid - size / 2, upper - size));
+      item.hitHeight = size;
+    });
+  });
+  for (const route of routes) {
+    const width = route.value * scale;
+    let d = '';
+    route.ids.slice(1).forEach((id, i) => {
+      const start = byId.get(route.ids[i]), end = byId.get(id);
+      const left = start.x + start.width, right = end.x, middle = (left + right) / 2;
+      const sy = start.output + width / 2, ey = end.input + width / 2;
+      d += `${i ? ' L' : 'M'}${left},${sy} C${middle},${sy} ${middle},${ey} ${right},${ey}`;
+      start.output += width;
+      end.input += width;
+    });
+    route.draw = {d, width};
+  }
+  return {height, items};
+}
+
+function flowStageLabels(range) {
+  const [first, last] = (range || '').split(' → ').map(value => new Date(value));
+  if (!first || !last || !Number.isFinite(first.getTime()) || !Number.isFinite(last.getTime())) {
+    return ['起點', '品種', '最新觀察'];
+  }
+  const days = Math.round((last - first) / 86400000);
+  return [`${first.getUTCMonth() + 1}月起點`, '品種', `${last.getUTCMonth() + 1}月現況（${days}天後）`];
 }
 
 function featuredCaseEntry(story, openProfile) {
@@ -1258,137 +1369,175 @@ function featuredCaseEntry(story, openProfile) {
   return card;
 }
 
-function flowChart(flow, waiting, priorBreed, onBreed, openProfile) {
+function flowChart(flow, waiting, priorBreed, onBreed, openProfile, species, organisation) {
   const block = panel('一個月後，牠們去了哪裡？');
-  const rawNodes = new Map((flow.nodes || []).filter(item => item.id && item.label && flowColumns.has(item.column)).map(item => [item.id,{...item,column:flowColumns.get(item.column)}]));
+  const rawNodes = new Map((flow.nodes || []).filter(item => item.id && item.label && flowColumns.has(item.column))
+    .map(item => [item.id, {...item, column: flowColumns.get(item.column)}]));
   const all = [];
   for (const link of flow.links || []) {
     const first = rawNodes.get(link.source), second = rawNodes.get(link.target);
-    if (!first || !second || second.column-first.column !== 1 || !finite(link.value) || link.value <= 0) continue;
+    if (!first || !second || second.column - first.column !== 1 || !finite(link.value) || link.value <= 0) continue;
     const breedGroup = link.breed_group || (first.column === 1 ? first.breed_group : second.breed_group);
-    all.push({...link,breedGroup});
+    all.push({...link, breedGroup});
   }
-
+  const routes = flowRoutes(flow, all, species, organisation);
   const summary = node('div');
-  block.append(summary);
-
   const caseEntry = featuredCaseEntry(waiting?.fallback_story, openProfile);
-
-  const choices = [['','全部品種'],...(flow.breed_options || []).filter(item => item.id && item.label).map(item => [item.id,item.label])];
+  const choices = [['', '全部品種'], ...(flow.breed_options || []).filter(item => item.id && item.label).map(item => [item.id, item.label])];
   let breed = choices.some(([id]) => id === priorBreed) ? priorBreed : '';
-  const controls = node('div','mi-flow-controls');
-  const chooser = select('mi-select','按品種篩選生命流向',choices,breed,value => { breed = value; onBreed(value); draw(); });
+  const controls = node('div', 'mi-flow-controls');
+  const chooser = select('mi-select', '按品種篩選生命流向', choices, breed, value => { breed = value; onBreed(value); draw(); });
   chooser.id = 'mi-flow-breed';
-  const label = node('label','','品種篩選');
+  const label = node('label', '', '品種篩選');
   label.htmlFor = chooser.id;
-  const reset = button('mi-filter mi-flow-reset','清除聚焦',() => focus(''));
-  reset.hidden = true;
-  controls.append(reset,label,chooser);
-  const output = node('div');
-  const detail = node('p','mi-flow-detail');
-  detail.setAttribute('aria-live','polite');
-  block.append(controls,output,detail);
+  controls.append(label, chooser);
+  const output = node('div', 'mi-flow-output');
+  block.append(summary, controls, output);
   if (caseEntry) block.append(caseEntry);
-  let focus = () => {};
 
   function draw() {
     output.replaceChildren();
-    detail.textContent = '';
-    detail.hidden = true;
-    reset.hidden = true;
-    const links = all.filter(link => !breed || link.breedGroup === breed).map(link => ({...link}));
-    const visibleCount = links.filter(link => rawNodes.get(link.source).column === 0).reduce((sum,link) => sum + link.value,0);
-    const laterCount = status => links.filter(link => link.target === 'last:' + status).reduce((total,edge) => total + edge.value,0);
+    const links = all.filter(link => !breed || link.breedGroup === breed);
+    const paths = routes.filter(route => !breed || route.breedGroup === breed).map(route => ({...route}));
+    const visibleCount = links.filter(link => rawNodes.get(link.source).column === 0).reduce((sum, link) => sum + link.value, 0);
+    const laterCount = status => links.filter(link => link.target === 'last:' + status).reduce((total, edge) => total + edge.value, 0);
     const trial = laterCount('trial');
-    const sub = [flow.observed_range, trial ? `較新快照有 ${format(trial)} 則列為申請中／試領養` : ''].filter(Boolean);
+    const sub = [flow.observed_range, trial ? `${format(trial)} 隻現列為申請中／試領養` : ''].filter(Boolean);
     summary.replaceChildren(takeawayBanner('',
-      `兩次快照可比對 ${format(visibleCount)} 則刊登，其中 ${format(laterCount('adopted'))} 則在較新快照列為已領養`, sub.join(' · ')));
+      `兩次觀察可比對 ${format(visibleCount)} 隻毛孩（刊登檔案），其中 ${format(laterCount('adopted'))} 隻現列為已領養`, sub.join(' · ')));
     if (caseEntry) caseEntry.hidden = Boolean(breed);
     if (!links.length) {
-      const gap = node('div','mi-callout');
-      gap.append(node('h4','','這個篩選範圍暫無可比對的流向'),node('p','','圖表需要兩次觀察能連到同一則官網刊登。可切換品種或物種重新查看。'));
+      const gap = node('div', 'mi-callout');
+      gap.append(node('h4', '', '這個篩選範圍暫無可比對的流向'), node('p', '', '圖表需要兩次觀察能連到同一則官網刊登。可切換品種或物種重新查看。'));
       output.append(gap);
       return;
     }
-    const linkedIds = new Set(links.flatMap(link => [link.source,link.target]));
-    const levels = [0,1,2].map(stage => [...rawNodes.values()].filter(item => item.column === stage && linkedIds.has(item.id)).map(item => ({...item})));
-    const {height,items} = flowLayout(levels,links);
-    const wrap = node('div','mi-plot mi-flow');
-    const chart = drawing('svg',{viewBox:`0 0 344 ${height}`,role:'group','aria-label':'兩次刊登快照的可比對流向圖'});
-    chart.append(drawing('text',{x:8,y:15,class:'mi-stage-label'},flow.start_label || '較早快照'),
-      drawing('text',{x:172,y:15,class:'mi-stage-label','text-anchor':'middle'},'品種分組'),
-      drawing('text',{x:336,y:15,class:'mi-stage-label','text-anchor':'end'},flow.end_label || '較新快照'));
-    const labels = new Map();
-    const ribbons = [];
-    let selected = '', transient = '';
+    const linkedIds = new Set(links.flatMap(link => [link.source, link.target]));
+    const levels = [0, 1, 2].map(stage => [...rawNodes.values()].filter(item => item.column === stage && linkedIds.has(item.id)).map(item => ({...item})));
+    const {height, items} = flowLayout(levels, links, paths);
+    const wrap = node('div', 'mi-plot mi-flow');
+    const chart = drawing('svg', {viewBox: `0 0 344 ${height}`, role: 'group', 'aria-label': '兩次官網觀察的毛孩流向'});
+    const stages = flowStageLabels(flow.observed_range);
+    stages.forEach((text, i) => chart.append(drawing('text',
+      {x: [6, 172, 338][i], y: 17, class: 'mi-stage-label', 'text-anchor': ['start', 'middle', 'end'][i]}, text)));
+    const detail = node('div', 'mi-flow-detail');
+    const reading = node('span');
+    reading.setAttribute('aria-live', 'polite');
+    const reset = button('mi-flow-reset', '顯示全部流向', () => {
+      const previous = nodes.get(selected) || ribbons.get(selected)?.hit;
+      choose(null);
+      previous?.focus({preventScroll: true});
+    });
+    detail.append(reading, reset);
+    let selected = levels[1].find(item => item.id === 'breed:mixed') || levels[1][0] || null;
+    let preview = null;
+    const nodes = new Map(), ribbons = new Map();
+
+    function describe(route) {
+      const names = route.ids.map(id => '「' + flowShortLabel(rawNodes.get(id).label) + '」');
+      const journey = names.length === 3 ? `由${names[0]}經${names[1]}到${names[2]}` : `由${names[0]}到${names[1]}`;
+      return `${journey}：共 ${format(route.value)} 隻毛孩`;
+    }
+
+    function choose(item) {
+      selected = selected === item ? null : item;
+      preview = null;
+      update();
+    }
 
     function update() {
-      const active = transient || selected;
-      for (const [link, path] of ribbons) {
-        const related = link.source === active || link.target === active;
-        path.setAttribute('opacity',String(active ? related ? .84 : .11 : .37));
-        path.setAttribute('stroke-width',String(Math.max(1,link.draw.width)*(active && related ? 1.08 : 1)));
+      const active = preview || selected;
+      for (const [route, {path, hit}] of ribbons) {
+        const related = active === route || route.ids.includes(active?.id);
+        path.setAttribute('opacity', active ? (related ? '.85' : '.13') : '.52');
+        path.classList.toggle('is-selected', selected === route);
+        hit.setAttribute('aria-pressed', String(selected === route));
       }
-      for (const [id, element] of labels) element.setAttribute('aria-pressed',String(id === selected));
+      for (const [item, control] of nodes) {
+        control.setAttribute('aria-pressed', String(selected === item));
+        control.classList.toggle('is-on-path', active === item || Boolean(active?.ids?.includes(item.id)));
+      }
+      detail.hidden = !active;
       reset.hidden = !selected;
-      const item = items.find(entry => entry.id === active);
-      detail.textContent = item ? `${item.label}：${format(item.amount)} 則刊登` : '';
-      detail.hidden = !item;
+      reading.textContent = !active ? '' : active.ids ? describe(active)
+        : `${flowShortLabel(active.label)}：${format(active.amount)} 隻毛孩。已標示經過這個節點的流向。`;
     }
 
-    focus = id => {
-      selected = selected === id ? '' : id;
-      transient = '';
-      update();
-    };
-    for (const link of links) {
-      const path = drawing('path',{d:link.draw.d,fill:'none',stroke:flowColor(link.breedGroup),class:'mi-flow-ribbon',
-        'stroke-width':Math.max(1,link.draw.width)});
-      ribbons.push([link,path]);
-      chart.append(path);
+    function hover(control, item) {
+      control.addEventListener('pointerenter', event => {
+        if (event.pointerType === 'mouse') { preview = item; update(); }
+      });
+      control.addEventListener('pointerleave', () => {
+        if (preview === item) { preview = null; update(); }
+      });
+    }
+
+    function keyActivate(event, item) {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        choose(item);
+      }
+    }
+
+    // Visible bands sit above the enlarged transparent targets, so a tap
+    // directly on a narrow ribbon always takes priority over nearby padding.
+    const hitLayer = drawing('g', {}), ribbonLayer = drawing('g', {});
+    chart.append(hitLayer, ribbonLayer);
+    for (const route of [...paths].sort((a, b) => b.value - a.value)) {
+      const hit = drawing('path', {d: route.draw.d, fill: 'none', stroke: 'transparent', class: 'mi-flow-ribbon-hit',
+        'stroke-width': Math.max(22, route.draw.width), role: 'button', tabindex: '0', 'aria-label': describe(route)});
+      const path = drawing('path', {d: route.draw.d, fill: 'none', stroke: flowColor(route.breedGroup), class: 'mi-flow-ribbon',
+        'stroke-width': Math.max(1.5, route.draw.width), 'aria-hidden': 'true'});
+      hit.addEventListener('click', () => choose(route));
+      hit.addEventListener('keydown', event => keyActivate(event, route));
+      hit.addEventListener('focus', () => path.classList.add('is-focused'));
+      hit.addEventListener('blur', () => path.classList.remove('is-focused'));
+      path.addEventListener('click', () => choose(route));
+      hover(hit, route);
+      hover(path, route);
+      ribbons.set(route, {path, hit});
+      hitLayer.append(hit);
+      ribbonLayer.append(path);
     }
     for (const item of items) {
-      const control = drawing('g',{class:'mi-flow-node',role:'button',tabindex:0,
-        'aria-label':`${item.label}，${format(item.amount)} 則刊登`,'aria-pressed':false});
-      const y = item.y+(item.size-item.tall)/2;
-      const shortName = flowShortLabel(item.label);
-      const labelX = item.column === 0 ? item.x + item.width + 5 : item.column === 1 ? item.x + item.width / 2 : item.x - 5;
-      const anchor = item.column === 0 ? 'start' : item.column === 1 ? 'middle' : 'end';
-      const labelY = item.column === 1 ? Math.max(26, y - 5) : item.y + item.size / 2 + 3.5;
-      control.append(drawing('rect',{x:item.x-5,y:y-5,width:item.width+10,height:item.tall+10,fill:'transparent',rx:3}),
-        drawing('rect',{x:item.x,y,width:item.width,height:item.tall,fill:item.column === 1 ? flowColor(item.breed_group) : '#8b7366',rx:2}),
-        drawing('text',{x:labelX,y:labelY,'text-anchor':anchor},`${shortName} ${format(item.amount)}`));
-      control.addEventListener('click',() => focus(item.id));
-      for (const type of ['pointerenter','focus']) control.addEventListener(type,() => { transient = item.id; update(); });
-      for (const type of ['pointerleave','blur']) control.addEventListener(type,() => { if (transient === item.id) transient = ''; update(); });
-      control.addEventListener('keydown',event => {
-        if (!['Enter',' '].includes(event.key)) return;
-        event.preventDefault();
-        focus(item.id);
-      });
-      labels.set(item.id,control);
+      const control = drawing('g', {class: 'mi-flow-node', role: 'button', tabindex: 0, 'data-node': item.id,
+        'aria-label': `${stages[item.column]}，${item.label}，${format(item.amount)} 隻毛孩`});
+      const text = `${flowShortLabel(item.label)} ${format(item.amount)}`;
+      const chipWidth = 12 + Array.from(text).reduce((w, c) => w + (c.charCodeAt(0) > 255 ? 13 : 7.7), 0);
+      const chipX = [item.x + item.width + 3, item.x + item.width / 2 - chipWidth / 2, item.x - 3 - chipWidth][item.column];
+      const xMin = Math.min(item.x - 2, chipX), xMax = Math.max(item.x + item.width + 2, chipX + chipWidth);
+      control.append(drawing('rect', {class: 'mi-flow-node-hit', x: xMin, y: item.hitY, width: xMax - xMin, height: item.hitHeight, fill: 'transparent'}),
+        drawing('rect', {x: item.x, y: item.y, width: item.width, height: item.tall, rx: 3, fill: item.column === 1 ? flowColor(item.breed_group) : '#8b7366'}),
+        drawing('rect', {class: 'mi-flow-chip', x: chipX, y: item.mid - 11, width: chipWidth, height: 22, rx: 11}),
+        drawing('text', {x: chipX + chipWidth / 2, y: item.mid + 4.2, 'text-anchor': 'middle'}, text));
+      control.addEventListener('click', () => choose(item));
+      hover(control, item);
+      control.addEventListener('keydown', event => keyActivate(event, item));
+      nodes.set(item, control);
       chart.append(control);
     }
     wrap.append(chart);
-    const table = node('table','mi-flow-table');
-    table.setAttribute('aria-label','流向圖線條的連接與計數');
-    const head = node('thead'), row = node('tr');
-    for (const text of ['由','到','刊登數']) {
-      const column = node('th','',text);
+    const table = node('table', 'mi-flow-table');
+    table.setAttribute('aria-label', '流向圖的路徑與毛孩數目');
+    const head = node('thead'), header = node('tr');
+    const complete = paths.every(route => route.ids.length === 3);
+    for (const text of [...(complete ? ['起點', '品種', '現況'] : ['由', '到']), '隻數']) {
+      const column = node('th', '', text);
       column.scope = 'col';
-      row.append(column);
+      header.append(column);
     }
-    head.append(row);
+    head.append(header);
     const body = node('tbody');
-    for (const link of links) {
+    for (const route of paths) {
       const row = node('tr');
-      row.append(node('td','',rawNodes.get(link.source).label),node('td','',rawNodes.get(link.target).label),node('td','',format(link.value)));
+      for (const id of route.ids) row.append(node('td', '', flowShortLabel(rawNodes.get(id).label)));
+      row.append(node('td', '', format(route.value)));
       body.append(row);
     }
-    table.append(head,body);
-    const details = node('details','mi-table');
-    details.append(node('summary','','查看完整路徑計數表'),table);
-    output.append(wrap,details);
+    table.append(head, body);
+    const details = node('details', 'mi-table');
+    details.append(node('summary', '', complete ? '查看完整路徑計數表' : '查看已核對的分段計數'), table);
+    output.append(wrap, detail, details);
     update();
   }
   draw();
@@ -1423,12 +1572,12 @@ function trendChart(data, species, lastMonth, onMonth) {
   block.append(highlight);
   const first = rows[0].index;
   const last = rows.at(-1).index;
-  const left = 31, right = 330, top = 12, bottom = 132;
+  const left = 31, right = 330, top = 14, bottom = 184;
   const tickSize = Math.max(5, Math.ceil(Math.max(...values) / 4 / 5) * 5);
   const vertical = value => bottom - (bottom - top) * value / (tickSize * 4);
   const horizontal = index => left + (right - left) * (index - first) / Math.max(1,last - first);
-  const plot = node('div','mi-plot');
-  const graph = drawing('svg',{viewBox:'0 0 344 161',role:'img','aria-label':'月度領養折線圖，請使用月份選單查閱各月數字'});
+  const plot = node('div','mi-plot mi-trend');
+  const graph = drawing('svg',{viewBox:'0 0 344 224',role:'img','aria-label':'月度領養折線圖，可左右滑動或使用下方月份控制查閱'});
   for (let index=0;index<=4;index++) {
     const value = index * tickSize;
     const y = vertical(value);
@@ -1437,7 +1586,7 @@ function trendChart(data, species, lastMonth, onMonth) {
   const visibleTicks = [0, Math.floor((rows.length - 1) / 2), rows.length - 1];
   for (const index of new Set(visibleTicks)) {
     const row = rows[index];
-    graph.append(drawing('text',{x:horizontal(row.index),y:149,'text-anchor':index===0?'start':index===rows.length-1?'end':'middle'},row.period));
+    graph.append(drawing('text',{x:horizontal(row.index),y:206,'text-anchor':index===0?'start':index===rows.length-1?'end':'middle'},row.period));
   }
   const legend = node('div','mi-legend');
   for (const item of series) {
@@ -1453,7 +1602,7 @@ function trendChart(data, species, lastMonth, onMonth) {
       if (!finite(value)) { previous = null; continue; }
       const x = horizontal(row.index), y = vertical(value);
       steps.push(`${previous !== null && row.index === previous + 1 ? 'L' : 'M'}${x},${y}`);
-      graph.append(drawing('circle',{cx:x,cy:y,r:2.3,fill:item.color}));
+      graph.append(drawing('circle',{cx:x,cy:y,r:3.5,fill:item.color}));
       previous = row.index;
     }
     graph.append(drawing('path',{d:steps.join(' '),stroke:item.color,class:'mi-series'}));
@@ -1462,16 +1611,22 @@ function trendChart(data, species, lastMonth, onMonth) {
   graph.append(marker);
   plot.append(graph);
   const controls = node('div','mi-month-controls');
+  let selectedRow = null;
   const month = select('mi-select','切換月份',rows.map(row => [row.period,monthLabel(row.period)]),lastMonth,value => choose(rows.find(row => row.period === value)));
   month.id = 'mi-trend-month';
-  const monthCaption = node('label','mi-month-label','切換月份：');
-  monthCaption.htmlFor = month.id;
-  controls.append(monthCaption,month);
+  const previous = button('mi-month-step', '◀', () => choose(rows[month.selectedIndex - 1]));
+  const next = button('mi-month-step', '▶', () => choose(rows[month.selectedIndex + 1]));
+  previous.setAttribute('aria-label', '上一月');
+  next.setAttribute('aria-label', '下一月');
+  controls.append(previous, month, next);
 
   function choose(row) {
-    if (!row) return;
+    if (!row || selectedRow === row) return;
+    selectedRow = row;
     onMonth(row.period);
     month.value = row.period;
+    previous.disabled = row === rows[0];
+    next.disabled = row === latestRow;
     const recorded = series.filter(item => finite(row[item.key]));
     const counts = recorded.map(item => `${format(row[item.key])}隻${item.word}`).join(' 和 ');
     const ym = monthLabel(row.period);
@@ -1491,18 +1646,48 @@ function trendChart(data, species, lastMonth, onMonth) {
     const x = horizontal(row.index);
     marker.replaceChildren(drawing('line',{x1:x,x2:x,y1:top,y2:bottom,class:'mi-active-line'}));
     for (const item of series) {
-      if (finite(row[item.key])) marker.append(drawing('circle',{cx:x,cy:vertical(row[item.key]),r:4.5,fill:item.color,stroke:'#fff9f1','stroke-width':1.5}));
+      if (finite(row[item.key])) marker.append(drawing('circle',{cx:x,cy:vertical(row[item.key]),r:6,fill:item.color,stroke:'#fff9f1','stroke-width':1.5}));
     }
     controls.querySelector('a')?.remove();
     const reference = source('月報來源 ↗',row.source_url || data.timeline_source_url);
     if (reference) controls.append(reference);
   }
-  graph.addEventListener('click', event => {
+  function chooseAt(clientX) {
     const box = graph.getBoundingClientRect();
     if (!box.width) return;
-    const x = (event.clientX - box.left) / box.width * 344;
+    const x = (clientX - box.left) / box.width * graph.viewBox.baseVal.width;
     const closest = rows.reduce((best,row) => Math.abs(horizontal(row.index) - x) < Math.abs(horizontal(best.index) - x) ? row : best);
     choose(closest);
+  }
+  let gesture = null;
+  graph.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    gesture = {id:event.pointerId, x:event.clientX, y:event.clientY, scrub:event.pointerType === 'mouse'};
+    graph.setPointerCapture(event.pointerId);
+    if (gesture.scrub) chooseAt(event.clientX);
+  });
+  graph.addEventListener('pointermove', event => {
+    if (gesture?.id !== event.pointerId) return;
+    if (!gesture.scrub) {
+      const dx = Math.abs(event.clientX - gesture.x), dy = Math.abs(event.clientY - gesture.y);
+      if (Math.max(dx, dy) < 5) return;
+      if (dy > dx) { gesture = null; return; }
+      gesture.scrub = true;
+    }
+    chooseAt(event.clientX);
+  });
+  // Once a one-finger gesture belongs to the chart, consume its native pan.
+  // A browser treating it as a fling can consume the next tap to stop scrolling.
+  graph.addEventListener('touchmove', event => {
+    if (gesture?.scrub && event.touches.length === 1 && event.cancelable) event.preventDefault();
+  }, {passive:false});
+  graph.addEventListener('pointerup', event => {
+    if (gesture?.id !== event.pointerId) return;
+    chooseAt(event.clientX);
+    gesture = null;
+  });
+  graph.addEventListener('lostpointercapture', event => {
+    if (gesture?.id === event.pointerId) gesture = null;
   });
   choose(rows.find(row => row.period === lastMonth) || latestRow);
 
@@ -1583,11 +1768,11 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
   const tabs = node('div','mi-tabs');
   tabs.setAttribute('role','tablist');
   tabs.setAttribute('aria-label','數據圖表');
-  const controls = node('div','mi-controls');
   const filters = node('div','mi-filters');
   filters.setAttribute('role','group');
   filters.setAttribute('aria-label','按物種篩選');
   const orgSpace = node('div','mi-org');
+  const trendSource = node('p', 'mi-trend-source', '統計口徑：香港拯救貓狗協會公開月報');
   const content = node('div','mi-content');
   const statusPane = node('div','mi-pane-status');
   statusPane.hidden = true;
@@ -1600,12 +1785,13 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
   chartPane.setAttribute('role','tabpanel');
   chartPane.hidden = true;
   content.append(statusPane, mapPane, chartPane);
-  controls.append(filters,orgSpace);
-  screen.append(header,tabs,controls,content);
+  header.append(filters);
+  screen.append(header,tabs,orgSpace,trendSource,content);
   root.replaceChildren(screen);
 
   let current = 'map', species = '', organisation = '', centre = '', age = '', month = '', breed = '', request = 0;
   let activeMap = null, activeMapKey = '';
+  let mapExampleDismissed = false;
   const resources = new Map();
   const options = new Map();
   const speciesButtons = new Map();
@@ -1661,7 +1847,7 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
   });
 
   for (const [id,label] of [['','全部'],['cat','貓咪'],['dog','狗狗']]) {
-    const filter = iconPill(id ? ICONS[id] : ICONS.doublePaw, id ? '' : label, 'mi-filter', () => {
+    const filter = iconPill(id ? ICONS[id] : ICONS.doublePaw, label, 'mi-filter', () => {
       if (species === id) return;
       species = id;
       centre = ''; age = '';
@@ -1679,6 +1865,7 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
 
   function updateButtons() {
     orgSpace.hidden = current === 'trend';
+    trendSource.hidden = current !== 'trend';
     for (const [id,element] of options) {
       const selected = id === current;
       element.setAttribute('aria-selected', String(selected));
@@ -1761,7 +1948,13 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
         sample.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
         sample.querySelector('h4')?.focus({preventScroll:true});
       };
-      map = centreMap(data,centre,id => { centre = centre === id ? '' : id; map.update(centre); updateMapSample(); },api,species,viewListings);
+      map = centreMap(data, centre, id => {
+        centre = centre === id ? '' : id;
+        mapExampleDismissed = !centre;
+        map.update(centre);
+        updateMapSample();
+      }, api, species, viewListings, !mapExampleDismissed);
+      centre = map.initialCentre;
       activeMap = map;
       activeMapKey = desiredKey;
       mapPane.append(map.block, summary, sample);
@@ -1775,8 +1968,10 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
 
     if (researchTabs.has(current)) {
       const waiting = data.waiting || {}, flow = data.flow || {};
-      if (current === 'outliers') chartPane.append(scatterChart(waiting, openProfile, api, species));
-      if (current === 'flow') chartPane.append(flowChart(flow,waiting,breed,value => { breed = value; },openProfile));
+      const chart = current === 'outliers'
+        ? scatterChart(waiting, openProfile, api, species)
+        : flowChart(flow,waiting,breed,value => { breed = value; },openProfile, species, organisation);
+      chartPane.append(chart.querySelector('.mi-scatter-wrap, .mi-flow-controls') ? withChartFullscreen(chart) : chart);
       return;
     }
     if (current === 'trend') {

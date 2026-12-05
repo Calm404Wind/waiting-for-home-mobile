@@ -1,5 +1,5 @@
 import './vendor/leaflet/leaflet.js';
-import { createAerialLayer } from './hk-aerial.js?v=40.2';
+import { createAerialLayer } from './hk-aerial.js?v=41.0.1';
 
 // Both basemaps and the centre pins use the same geographic coordinates.
 export function createStreetMap(canvas, points, selected, makePin, onUnavailable, onNotice) {
@@ -75,7 +75,7 @@ export function createStreetMap(canvas, points, selected, makePin, onUnavailable
     pin.addEventListener('click', () => { if (dialog.open) dialog.close(); }, {capture: true});
     L.DomEvent.disableClickPropagation(pin);
     const marker = L.marker([latitude, longitude], {
-      icon: L.divIcon({html: pin, className: 'mi-street-marker', iconSize: [36, 36], iconAnchor: [18, 18]}),
+      icon: L.divIcon({html: pin, className: 'mi-street-marker', iconSize: [44, 44], iconAnchor: [22, 22]}),
       keyboard: false, riseOnHover: true, zIndexOffset: point.count || 0,
     }).addTo(map);
     return {point, marker, pin};
@@ -98,7 +98,7 @@ export function createStreetMap(canvas, points, selected, makePin, onUnavailable
         padding: [32, 48], maxZoom: 14, animate: false,
       });
     } else {
-      map.setView(pins[0]?.marker.getLatLng() || [22.345, 114.155], pins.length ? 14 : 10, {animate: false});
+      map.setView([22.345, 114.155], 10, {animate: false});
     }
   }
   function syncSize() {
@@ -107,8 +107,6 @@ export function createStreetMap(canvas, points, selected, makePin, onUnavailable
     }
   }
   updateSelection(selected);
-  if (selected) focus(selected);
-  else fit();
   const resize = new ResizeObserver(syncSize);
   resize.observe(canvas);
   return {

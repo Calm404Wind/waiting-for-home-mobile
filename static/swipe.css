@@ -964,7 +964,7 @@
 }
 
 @media (max-height: 700px) and (orientation: portrait) {
-  #discover.module-screen { padding-block: 6px 8px; --deck-fit-height: 100%; --deck-photo-basis: 156px; }
+  #discover.module-screen { padding-bottom: 8px; --deck-fit-height: 100%; --deck-photo-basis: 156px; }
   .swipe-screen { padding-block: 0; }
   .swipe-heading { margin-bottom: 2px; }
   .swipe-centre { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; }
