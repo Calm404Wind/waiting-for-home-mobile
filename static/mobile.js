@@ -1,7 +1,7 @@
-import { ASSET_QUERY, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=41.0&rev=3';
-import { createAccount } from './account.js?v=41.0&rev=3';
-import { ICONS } from './icons.js?v=41.0&rev=3';
-import { mountArticles, openGuide } from './learn.js?v=41.0&rev=3';
+import { ASSET_QUERY, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=41.0&rev=4';
+import { createAccount } from './account.js?v=41.0&rev=4';
+import { ICONS } from './icons.js?v=41.0&rev=4';
+import { mountArticles, openGuide } from './learn.js?v=41.0&rev=4';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
@@ -646,14 +646,14 @@ function showMonthlyAdoptions(overview, format) {
   const month = overview.latest_monthly_adoption;
   if (month) {
     link.href = '#insights?tab=trend';
-    const time = newText('time', `${month.month} 月份`);
+    const time = newText('time', `${month.period.slice(0, 4)} 年 ${month.month} 月`);
     time.dateTime = month.period;
     const counted = month.cat == null ? '狗狗' : month.dog == null ? '貓咪' : '毛孩';
-    copy.replaceChildren('單在 ', time, `，${month.publisher}就有 `,
-      newText('strong', format(month.total)), ` 隻${counted}成功回家！`);
+    copy.replaceChildren(time, `，${month.publisher}錄得 `,
+      newText('strong', format(month.total)), ` 隻${counted}獲領養。`);
   } else {
     link.href = '#insights?tab=map';
-    copy.replaceChildren(newText('strong', format(overview.organisation_count)), ' 間救援機構 · 已收錄 ',
+    copy.replaceChildren('各狀態檔案來自 ', newText('strong', format(overview.organisation_count)), ' 間機構 · 已收錄 ',
       newText('strong', format(overview.centre_count)), ' 處實體中心');
   }
   link.removeAttribute('aria-label');
@@ -691,8 +691,9 @@ async function loadHome() {
     byId('dogs-count').textContent = fmt(dogs);
     byId('cats-stat').setAttribute('aria-label', `貓咪 ${fmt(cats)} 則檔案，查看等待數據`);
     byId('dogs-stat').setAttribute('aria-label', `狗狗 ${fmt(dogs)} 則檔案，查看等待數據`);
+    const edition = overview.release_date ? `${overview.release_date} 版 · ` : '';
     byId('overview-ratio-copy').textContent = speciesTotal
-      ? `${total === speciesTotal ? '' : '在貓狗檔案中，'}${roundedCatShare}% 是貓咪、${100 - roundedCatShare}% 是狗狗，你想看哪邊的數據？`
+      ? `${edition}貓咪檔案佔 ${roundedCatShare}% · 狗狗佔 ${100 - roundedCatShare}%`
       : '本期暫無待領養貓狗檔案。';
     byId('cats-ratio').style.width = `${catShare}%`;
     byId('dogs-ratio').style.width = `${dogShare}%`;
@@ -721,8 +722,9 @@ async function loadHome() {
       const last = story.observations?.at(-1);
       byId('story-timeline').textContent = first !== last && first?.date && last?.date
         ? `${first.date.slice(5)} ${shortStatus(first.status_label)} → ${last.date.slice(5)} ${shortStatus(last.status_label)}` : '';
-      const lead = story.span_days && story.name ? `${story.name} 在 ${fmt(story.span_days)} 天內等到家。` : '';
-      byId('story-wait-copy').textContent = lead + '想知道其他毛孩等了多久嗎？點我看數據';
+      const interval = first?.date && last?.date && first.date !== last.date && story.span_days
+        ? `兩次官網觀察相隔 ${fmt(story.span_days)} 天。` : '';
+      byId('story-wait-copy').textContent = interval + '查看等待數據';
       byId('story-button').disabled = false;
       byId('story-button').onclick = () => openProfile(story.id);
       delete storySection.dataset.loading;
@@ -752,7 +754,7 @@ function refreshSaved() {
   const target = byId('saved-list');
   target.replaceChildren();
   const items = favorites();
-  byId('saved-count-note').textContent = items.length ? `共 ${items.length.toLocaleString('zh-HK')} 隻毛孩` : '';
+  byId('saved-count-note').textContent = items.length ? `共 ${items.length.toLocaleString('zh-HK')} 則檔案` : '';
   if (!items.length) {
     const box = newText('div', '', 'saved-empty');
     if (account.getUser()) {

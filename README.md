@@ -48,7 +48,9 @@ python -m unittest discover -s backend -t .
 - **[Start-Local.cmd](Start-Local.cmd)** 開啟本機首頁，可離線使用本機名錄和已下載的動物照片。它不切換小組分享狀態。
 - **[Start-Group.cmd](Start-Group.cmd)** 啟動本機服務、小組閘道及固定網址轉送，確認公開登入頁可用後開啟瀏覽器。組員使用原有帳戶和密鑰登入。
 
-兩個入口都會在需要時啟動 Docker Desktop，並使用這台主機已部署的應用程式、資料庫及照片。更新原始碼後需另行重建應用程式映像及更新小組閘道，才能切換到新版。若只想檢查服務，可從命令列加上 `-NoBrowser`。
+兩個入口都會在需要時啟動 Docker Desktop，預設啟動已安裝的版本。若容器內首頁與目前的原始碼不同，啟動時會提示。加上 `-NoBrowser` 可只檢查服務。
+
+更新原始碼後，在專案目錄執行 `.\Start-Group.cmd -Update`，即可重建應用程式、沿用原本的 MongoDB 和唯讀照片目錄、更新小組閘道並核對兩端的映像。只更新本機時可用 `.\Start-Local.cmd -Update`。本機預覽位址 `127.0.0.1:8141` 與原本的本機連接埠共用同一個應用程式，僅限這台電腦存取。
 
 組員以瀏覽器開啟主機管理者提供的 HTTPS 網址，再用小組帳戶和密鑰登入。MongoDB 與照片由主機提供。srv.us 以主機專用 SSH 金鑰和轉送編號決定網址。保留同一把金鑰和編號 `1`，斷線重連或重啟電腦後仍使用同一網址。[srv.us 固定網址說明](https://docs.srv.us/#exposing-services)
 

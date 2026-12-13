@@ -1,0 +1,5 @@
+# The Windows preview bookmark shares the installed app and its data.
+services:
+  app:
+    ports:
+      - "127.0.0.1:8141:8047"

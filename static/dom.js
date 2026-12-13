@@ -1,8 +1,8 @@
-import { ICONS } from './icons.js?v=41.0&rev=3';
+import { ICONS } from './icons.js?v=41.0&rev=4';
 
 export const ASSET_VERSION = '41.0';
 // Distinguish the redesigned map from the earlier immutable v41.0 preview assets.
-export const ASSET_QUERY = `v=${ASSET_VERSION}&rev=3`;
+export const ASSET_QUERY = `v=${ASSET_VERSION}&rev=4`;
 
 export const SWIPE_PAGE_SIZE = 14;
 export const SWIPE_VIEW_MODE_KEY = 'waitingForHomeDiscoverView';

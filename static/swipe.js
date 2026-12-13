@@ -1,6 +1,6 @@
-import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=41.0&rev=3';
-import { ICONS } from './icons.js?v=41.0&rev=3';
-import { elapsedLabel } from './wait-labels.js?v=41.0&rev=3';
+import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=41.0&rev=4';
+import { ICONS } from './icons.js?v=41.0&rev=4';
+import { elapsedLabel } from './wait-labels.js?v=41.0&rev=4';
 
 const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗']];
 const STORY_AFTER_PETS = 8;
@@ -844,9 +844,11 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     if (Number.isFinite(summary?.median_days) && summary.documented_count > 0) {
       const value = el('p', 'swipe-story-value');
       value.append(number.format(summary.median_days), el('span', '', ' 天'));
-      const sample = `整份名錄中，${number.format(summary.documented_count)} 隻貓狗有官網等待起點紀錄`;
+      const scope = Number.isFinite(overview.total_listed)
+        ? `全站 ${number.format(overview.total_listed)} 則待領養檔案中` : '全站待領養檔案中';
+      const sample = `${scope}，${number.format(summary.documented_count)} 則可由救援或到達時間推算至觀察日`;
       const note = summary.over_1000_count > 0
-        ? `${sample}，其中 ${number.format(summary.over_1000_count)} 隻已等了 1,000 天或以上。`
+        ? `${sample}，其中 ${number.format(summary.over_1000_count)} 則達 1,000 天或以上。`
         : `${sample}。`;
       stat.append(value, el('p', 'swipe-story-note', note));
     } else {
@@ -866,14 +868,14 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     const badge = el('span', 'swipe-story-badge');
     badge.innerHTML = ICONS.paw;
     badge.append('數據背後的故事');
-    const heading = el('h2', '', `你已經看了 ${number.format(swipedPetsCount)} 隻毛孩。你知道有紀錄的待領養毛孩，中位數已經等了多久嗎？`);
+    const heading = el('h2', '', `你已看過 ${number.format(swipedPetsCount)} 則檔案。有起算紀錄的檔案，等待天數中位數是多少？`);
     heading.id = 'swipe-story-heading';
     card.setAttribute('aria-labelledby', heading.id);
     const stat = el('div', 'swipe-story-stat');
     stat.setAttribute('role', 'status');
     stat.setAttribute('aria-busy', 'true');
     stat.append(el('p', 'swipe-story-note', '正在讀取等待數據…'));
-    const details = el('a', 'swipe-story-cta', '查看完整等待與趨勢數據 ›');
+    const details = el('a', 'swipe-story-cta', '查看等待數據 ›');
     details.href = '#insights?tab=outliers';
     function dismiss(refocus) {
       showingStoryInterstitial = false;
@@ -1056,7 +1058,7 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
       let text = '';
       if (current?.id === originContext.focusedId && !showingStoryInterstitial) {
         const elapsed = elapsedLabel(current);
-        text = `正在查看：${elapsed ? '已等 ' + elapsed + '的 ' : ''}${current.name}`;
+        text = `正在查看：${current.name}${elapsed ? '（距記錄起點 ' + elapsed + '）' : ''}`;
       } else if (originContext.name) {
         text = '剛才查看：' + originContext.name;
       }

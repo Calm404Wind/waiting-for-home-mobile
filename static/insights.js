@@ -1,9 +1,9 @@
-import { ASSET_QUERY, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=41.0&rev=3';
-import { ICONS } from './icons.js?v=41.0&rev=3';
-import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=41.0&rev=3';
-import { flowPathCounts, flowSnapshotDates } from './flow-paths.js?v=41.0&rev=3';
-import { REGIONS, regionOf } from './map-regions.js?v=41.0&rev=3';
-import { bindScatterViewport, MIN_SCATTER_SCALE, MAX_SCATTER_SCALE } from './scatter-viewport.js?v=41.0&rev=3';
+import { ASSET_QUERY, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=41.0&rev=4';
+import { ICONS } from './icons.js?v=41.0&rev=4';
+import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=41.0&rev=4';
+import { flowPathCounts, flowSnapshotDates } from './flow-paths.js?v=41.0&rev=4';
+import { REGIONS, regionOf } from './map-regions.js?v=41.0&rev=4';
+import { bindScatterViewport, MIN_SCATTER_SCALE, MAX_SCATTER_SCALE } from './scatter-viewport.js?v=41.0&rev=4';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const numberFormat = new Intl.NumberFormat('zh-HK');
@@ -117,7 +117,13 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings, o
   const head = node('div', 'mi-map-head');
   const resetMapBtn = button('mi-map-reset', '‹ 全港概覽', () => changeSelection('', '全港'));
   resetMapBtn.setAttribute('aria-label', '清除中心篩選並返回全港視角');
-  head.append(node('h3', '', '尋找小動物'), resetMapBtn);
+  head.append(node('h3', '', '領養中心分布'), resetMapBtn);
+  const plotted = data.map_coverage?.plotted_listings ?? points.reduce((sum, point) => sum + point.count, 0);
+  const unplotted = data.total - plotted;
+  const coverage = node('p', 'mi-map-coverage');
+  coverage.textContent = data.total
+    ? `待領養名錄共 ${format(data.total)} 則檔案，${format(plotted)} 則可定位（${format(Math.round(1000 * plotted / data.total) / 10)}%），${format(unplotted)} 則未能定位。`
+    : '目前篩選範圍內沒有待領養檔案。';
   const regions = node('div', 'mi-regions');
   regions.setAttribute('role', 'group');
   regions.setAttribute('aria-label', '按大區查看領養中心');
@@ -139,7 +145,7 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings, o
   const loading = node('div', 'mi-map-canvas mi-map-loading', '正在載入領養中心地圖…');
   loading.setAttribute('role', 'status');
   stage.append(loading);
-  block.append(head, regions, stage);
+  block.append(head, coverage, regions, stage);
   const choices = select('mi-select mi-centre-choice', '選擇公開領養中心', [], '', chooseCentre);
   if (centres.length) block.append(choices);
   const boundarySource = source('行政區邊界來源 ↗', data.districts_source_url);
@@ -399,7 +405,7 @@ function ageChart(data, selectedAge, onAge) {
     bar.dataset.ageKey = age.key;
     bar.setAttribute('aria-pressed',String(age.key === selectedAge));
     const percent = totalCount ? Math.round(age.count * 100 / totalCount) : 0;
-    const countLabel = `${format(age.count)} ${age.key === 'group' ? '則' : '隻'}（${percent}%）`;
+    const countLabel = `${format(age.count)} 則（${percent}%）`;
     bar.setAttribute('aria-label', `${age.label}，${countLabel}`);
     const row = node('span','mi-age-row');
     row.append(node('span','',age.label),node('strong','',countLabel));
@@ -419,7 +425,7 @@ function ageChart(data, selectedAge, onAge) {
     keys.set(age.key,bar);
   }
   if (!ages.length) rows.append(node('p','mi-note','這個篩選範圍暫無年齡資料。'));
-  block.append(rows, node('p', 'mi-ps-note', `P.S. 總共 ${format(totalCount)} 隻待領養動物；${format(unknown)} 則年齡未明或跨組`));
+  block.append(rows, node('p', 'mi-ps-note', `共 ${format(totalCount)} 則待領養檔案，${format(unknown)} 則年齡未明或跨組。`));
   return {block, update(id) {
     for (const [key,bar] of keys) bar.setAttribute('aria-pressed',String(key === id));
   }};
@@ -648,10 +654,10 @@ function enableWaitRailDrag(rail, outliers, nearestId, onSelect) {
 function waitShowcase(outliers, species, onSelect, onStory) {
   const section = node('section', 'mi-wait-showcase');
   const heading = node('div', 'mi-wait-heading');
-  const kicker = node('h4', 'mi-wait-kicker', '在數據背後，牠們仍在等待一個家');
+  const kicker = node('h4', 'mi-wait-kicker', '認識圖中的毛孩');
   const counter = node('span', 'mi-wait-count');
   let lastOutlierId = outliers[0]?.id;
-  const back = button('mi-wait-back', `返回等最久前 ${outliers.length} 名`, () => {
+  const back = button('mi-wait-back', `返回前 ${outliers.length} 名`, () => {
     onSelect(lastOutlierId, 'instant');
     rail.focus({preventScroll: true});
   });
@@ -676,7 +682,7 @@ function waitShowcase(outliers, species, onSelect, onStory) {
     if (image) photo.append(image);
     const body = node('div', 'mi-wait-body');
     const title = node('div', 'mi-wait-title');
-    title.append(node('strong', '', name), node('span', 'mi-wait-pill', `已等 ${elapsedLabel(item)}`));
+    title.append(node('strong', '', name), node('span', 'mi-wait-pill', `已過 ${elapsedLabel(item)}`));
     const meta = [{cat:'貓咪', dog:'狗狗'}[item.species], item.age_label, item.organisation].filter(Boolean).join(' · ');
     body.append(title, node('p', 'mi-wait-ask', '「可以領養我嗎？」'), node('small', '', meta));
     const actions = node('div', 'mi-wait-actions');
@@ -766,20 +772,49 @@ function renderScatterChart(root, waiting, openProfile, api, currentSpecies) {
   const points = (waiting.points || []).filter(
     item => item.id && supportedDuration(item.wait_days) && ['young', 'adult', 'senior'].includes(item.age_band),
   );
-  const rawMax = points.reduce((max, item) => Math.max(max, item.wait_days), 0);
-  const block = panel(rawMax >= 1000 ? '哪些動物等待了超過1000天？' : '哪些動物等待了最久？');
+  const missingStart = waiting.missing_start ?? 0;
+  const missingAge = waiting.missing_age ?? 0;
+  const total = (waiting.points?.length ?? 0) + missingStart + missingAge;
+  const exclusions = [];
+  if (missingStart) exclusions.push(`${format(missingStart)} 則缺起算日期`);
+  if (missingAge) exclusions.push(`${format(missingAge)} 則無法劃分年齡組`);
+  const block = panel('從救援或收容到觀察日，過了多久？');
   if (!points.length) {
     const notice = node('div', 'mi-callout');
     notice.append(
       node('h4', '', '這個篩選暫無可繪圖的檔案'),
-      node('p', '', '散點圖需要可核對的起算時間及年齡組別。可切換物種或機構查看其他檔案。'),
+      node('p', '', exclusions.length
+        ? `共 ${format(total)} 則檔案，${exclusions.join('，')}。可切換物種或機構。`
+        : '可切換物種或機構查看其他檔案。'),
     );
     block.append(notice);
     root.append(block);
     return;
   }
 
+  const rawMax = points.reduce((max, item) => Math.max(max, item.wait_days), 0);
   const outliers = points.filter(item => item.is_outlier);
+  const overThousand = points.filter(item => item.wait_days > 1000).length;
+  const organisations = new Set(points.map(item => item.organisation_id || item.organisation).filter(Boolean));
+  const share = format(Math.round(1000 * points.length / total) / 10);
+  const sample = `${format(total)} 則檔案中，${format(points.length)} 則可計算（${share}%）`;
+  const sources = organisations.size ? `，來自 ${format(organisations.size)} 家機構` : '';
+  const threshold = overThousand ? `${format(overThousand)} 則超過 1,000 天` : '沒有超過 1,000 天的個案';
+  block.append(node('p', 'mi-scatter-sample', `${sample}${sources}。${threshold}。`));
+
+  const methodology = node('details', 'mi-table mi-scatter-method');
+  methodology.append(node('summary', '', '觀察日期及計算方法'));
+  const dates = new Map();
+  for (const item of points) {
+    const date = item.reference_date || item.snapshot_date;
+    if (date) dates.set(date, (dates.get(date) || 0) + 1);
+  }
+  const observations = [...dates.keys()].sort().map(date => `${date}（${format(dates.get(date))} 則）`);
+  if (observations.length) methodology.append(node('p', '', `官網觀察日為 ${observations.join('、')}。`));
+  const estimates = points.filter(item => item.intake_precision === 'month').length;
+  const precision = estimates ? `其中 ${format(estimates)} 則只記載起算月份，按天數範圍的中點估算。` : '';
+  methodology.append(node('p', '', `日數算至各自的觀察日，可能包括治療和暫養期。${precision}`));
+  if (exclusions.length) methodology.append(node('p', '', `${exclusions.join('，')}，均未計入圖表及中位數。`));
   const marks = new Map();
   const laneW = 176;
   const left = 6;
@@ -1108,9 +1143,9 @@ function renderScatterChart(root, waiting, openProfile, api, currentSpecies) {
     openStorySheet(item, openProfile, api);
   });
   const legend = node('div', 'mi-scatter-key');
-  if (outliers.length) legend.append(node('span', 'mi-scatter-legend', `等候最久前 ${outliers.length} 名`));
-  legend.append(node('span', 'mi-scatter-median-label', `中位數 ${format(median)} 天`));
-  block.append(legend, wrap, tools, showcase.section);
+  if (outliers.length) legend.append(node('span', 'mi-scatter-legend', `天數最長前 ${outliers.length} 名`));
+  legend.append(node('span', 'mi-scatter-median-label', `樣本中位數 ${format(median)} 天`));
+  block.append(legend, wrap, tools, showcase.section, methodology);
   root.append(block);
   const first = byId.get((outliers[0] || points[0]).id);
   viewport.scrollLeft = first.x - viewport.clientWidth / 2;
@@ -1251,9 +1286,8 @@ function featuredCaseEntry(story, openProfile) {
   }
   const copy = node('div', 'mi-case-copy');
   const events = (story.observations || []).filter(e => e.date && e.status_label);
-  const timelineText = events.length >= 2
-    ? `${events[0].date.slice(5)} 待領養 → ${events.at(-1).date.slice(5)} 已領養`
-    : '已由兩次官網快照核對';
+  const timelineText = events.map(event =>
+    `${event.date.slice(5)} ${event.status_label.replace(/^官網列為/, '')}`).join(' → ');
   copy.append(
     node('span', 'mi-case-badge', '已領養個案'),
     node('strong', '', story.name || '動物個案'),
@@ -1264,7 +1298,7 @@ function featuredCaseEntry(story, openProfile) {
 }
 
 function flowChart(flow, waiting, priorBreed, onBreed, openProfile, species, organisation, focusState) {
-  const block = panel('一個月後，牠們去了哪裡？');
+  const block = panel('兩次觀察之間，領養狀態如何變化？');
   const rawNodes = new Map((flow.nodes || []).filter(item => item.id && item.label && flowColumns.has(item.column))
     .map(item => [item.id, {...item, column: flowColumns.get(item.column)}]));
   const all = [];
@@ -1296,9 +1330,11 @@ function flowChart(flow, waiting, priorBreed, onBreed, openProfile, species, org
     const visibleCount = links.filter(link => rawNodes.get(link.source).column === 0).reduce((sum, link) => sum + link.value, 0);
     const laterCount = status => links.filter(link => link.target === 'last:' + status).reduce((total, edge) => total + edge.value, 0);
     const trial = laterCount('trial');
-    const sub = [flow.observed_range, trial ? `${format(trial)} 隻現列為申請中／試領養` : ''].filter(Boolean);
+    const sub = [flow.observed_range];
+    if (trial) sub.push(`${format(trial)} 則列為申請中／試領養`);
+    if (!breed && flow.excluded_count) sub.push(`另有 ${format(flow.excluded_count)} 則未納入比對`);
     summary.replaceChildren(takeawayBanner('',
-      `兩次觀察可比對 ${format(visibleCount)} 隻毛孩（刊登檔案），其中 ${format(laterCount('adopted'))} 隻現列為已領養`, sub.join(' · ')));
+      `可比對 ${format(visibleCount)} 則刊登，其中 ${format(laterCount('adopted'))} 則在第二次觀察時列為已領養。`, sub.filter(Boolean).join(' · ')));
     if (caseEntry) caseEntry.hidden = Boolean(breed);
     if (!links.length) {
       const gap = node('div', 'mi-callout');
@@ -1335,7 +1371,7 @@ function flowChart(flow, waiting, priorBreed, onBreed, openProfile, species, org
     function describe(route) {
       const names = route.ids.map(id => '「' + flowShortLabel(rawNodes.get(id).label) + '」');
       const journey = names.length === 3 ? `由${names[0]}經${names[1]}到${names[2]}` : `由${names[0]}到${names[1]}`;
-      return `${journey}：共 ${format(route.value)} 隻毛孩`;
+      return `${journey}：共 ${format(route.value)} 則刊登`;
     }
 
     function choose(item) {
@@ -1361,7 +1397,7 @@ function flowChart(flow, waiting, priorBreed, onBreed, openProfile, species, org
       detail.hidden = !active;
       reset.hidden = !selected;
       reading.textContent = !active ? '' : active.ids ? describe(active)
-        : `${flowShortLabel(active.label)}：${format(active.amount)} 隻毛孩。已標示經過這個節點的流向。`;
+        : `${flowShortLabel(active.label)}：${format(active.amount)} 則刊登。已標示經過這個節點的流向。`;
     }
 
     function hover(control, item) {
@@ -1402,7 +1438,7 @@ function flowChart(flow, waiting, priorBreed, onBreed, openProfile, species, org
     }
     for (const item of items) {
       const control = drawing('g', {class: 'mi-flow-node', role: 'button', tabindex: 0, 'data-node': item.id,
-        'aria-label': `${stages[item.column]}，${item.label}，${format(item.amount)} 隻毛孩`});
+        'aria-label': `${stages[item.column]}，${item.label}，${format(item.amount)} 則刊登`});
       const text = `${flowShortLabel(item.label)} ${format(item.amount)}`;
       const chipWidth = 12 + Array.from(text).reduce((w, c) => w + (c.charCodeAt(0) > 255 ? 13 : 7.7), 0);
       const chipX = [item.x + item.width + 3, item.x + item.width / 2 - chipWidth / 2, item.x - 3 - chipWidth][item.column];
@@ -1422,7 +1458,7 @@ function flowChart(flow, waiting, priorBreed, onBreed, openProfile, species, org
     table.setAttribute('aria-label', '流向圖的路徑與毛孩數目');
     const head = node('thead'), header = node('tr');
     const complete = paths.every(route => route.ids.length === 3);
-    for (const text of [...(complete ? ['起點', '品種', '現況'] : ['由', '到']), '隻數']) {
+    for (const text of [...(complete ? ['起點', '品種', '現況'] : ['由', '到']), '刊登數']) {
       const column = node('th', '', text);
       column.scope = 'col';
       header.append(column);
@@ -1820,10 +1856,11 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
       clearActiveMap();
       const summary = node('div','mi-summary');
       const centres = data.centres || [];
-      const centreCount = centres.filter(c => finite(c.longitude) && finite(c.latitude)).length;
+      const mapped = centres.filter(c => finite(c.longitude) && finite(c.latitude));
+      const locations = new Set(mapped.map(c => `${c.longitude},${c.latitude}`));
       summary.append(
-        stat('待領養動物', data.total),
-        stat('已定位領養中心', centreCount),
+        stat('已定位領養中心', mapped.length),
+        stat('獨立地點（同址合併）', locations.size),
       );
       const sample = node('section','mi-samples');
       let map;
@@ -1858,7 +1895,12 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
       centre = map.initialCentre;
       activeMap = map;
       activeMapKey = desiredKey;
-      mapPane.append(map.block, summary, sample);
+      mapPane.append(map.block, summary);
+      if (data.release_date && data.older_count) {
+        mapPane.append(node('p', 'mi-note mi-map-edition',
+          `${data.release_date} 版中，${format(data.older_count)} 則檔案沿用較早的官網紀錄。`));
+      }
+      mapPane.append(sample);
       updateMapSample();
       return;
     }

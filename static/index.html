@@ -14,12 +14,12 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="/static/icon-192.png">
-  <link rel="stylesheet" href="/static/app.css?v=41.0&amp;rev=3">
-  <link rel="modulepreload" href="/static/dom.js?v=41.0&amp;rev=3">
-  <link rel="modulepreload" href="/static/account.js?v=41.0&amp;rev=3">
-  <link rel="modulepreload" href="/static/icons.js?v=41.0&amp;rev=3">
-  <link rel="modulepreload" href="/static/learn.js?v=41.0&amp;rev=3">
-  <script type="module" src="/static/mobile.js?v=41.0&amp;rev=3"></script>
+  <link rel="stylesheet" href="/static/app.css?v=41.0&amp;rev=4">
+  <link rel="modulepreload" href="/static/dom.js?v=41.0&amp;rev=4">
+  <link rel="modulepreload" href="/static/account.js?v=41.0&amp;rev=4">
+  <link rel="modulepreload" href="/static/icons.js?v=41.0&amp;rev=4">
+  <link rel="modulepreload" href="/static/learn.js?v=41.0&amp;rev=4">
+  <script type="module" src="/static/mobile.js?v=41.0&amp;rev=4"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" media="print" onload="this.onload=null;this.media='all'" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&amp;display=swap">
@@ -104,7 +104,7 @@
           <div class="stats-section" id="home-totals" data-loading="true" aria-busy="true">
             <section class="overview-board" aria-labelledby="overview-heading">
               <div class="stats-heading">
-                <h2 id="overview-heading"><span data-home-icon="paw" aria-hidden="true"></span>全港領養概況 · <span>誰在苦苦等待？</span></h2>
+                <h2 id="overview-heading"><span data-home-icon="paw" aria-hidden="true"></span>香港領養名錄</h2>
                 <a href="#insights?tab=outliers" class="overview-more-pill"><span data-home-icon="bars" aria-hidden="true"></span>查看完整數據</a>
               </div>
 
@@ -138,7 +138,7 @@
             </section>
             <a href="#insights?tab=age" class="home-age-teaser">
               <span class="age-bulb" data-home-icon="bulb" aria-hidden="true"></span>
-              <span><strong>你以為幼犬幼貓最受歡迎嗎？</strong><small>其實待領養佔比最高的是…（點擊揭曉）</small></span>
+              <span><strong>哪個年齡組的待領養檔案最多？</strong><small>查看年齡分布</small></span>
               <span class="overview-chevron" aria-hidden="true">›</span>
             </a>
           </div>
@@ -158,7 +158,7 @@
                 <span class="story-arrow" data-home-icon="arrow" aria-hidden="true"></span>
               </button>
               <a href="#insights?tab=outliers" id="story-wait-link" class="story-wait-link">
-                <span id="story-wait-copy">想知道其他毛孩等了多久嗎？點我看數據</span>
+                <span id="story-wait-copy">查看等待數據</span>
                 <span class="overview-chevron" aria-hidden="true">›</span>
               </a>
             </div>
@@ -241,7 +241,7 @@
         <a id="privacy-back" href="#account" class="privacy-back">‹ 返回</a>
         <div class="privacy-hero">
           <h1 id="privacy-heading">資料與隱私</h1>
-          <p class="privacy-lead">整理全港公開救援機構領養名錄；正式申請均由各機構官網直接處理。</p>
+          <p class="privacy-lead">本名錄整理自香港救援機構的公開資料。正式申請由各機構官網處理。</p>
         </div>
 
         <div class="privacy-grid">
@@ -253,8 +253,9 @@
 
           <section class="privacy-card">
             <span class="privacy-index">02</span>
-            <h2>公開快照來源</h2>
-            <p>動物檔案整理自香港救援機構公開網頁快照，最新狀態以各機構官網即時公布為準。</p>
+            <h2>名錄來源與統計範圍</h2>
+            <p>名錄按官網刊登計算，一則可能包括多隻動物。部分檔案沿用較早的觀察紀錄，最新狀態請以機構官網為準。</p>
+            <p>等待天數由有記錄的救援或到達日期起，計至該次官網觀察日，可能包含醫療與暫養期。若只知起始月份，取可推算天數範圍的中間值。</p>
           </section>
 
           <section class="privacy-card">
