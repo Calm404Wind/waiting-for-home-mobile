@@ -1,6 +1,7 @@
-import { el as element, ensureStylesheet, previewPhotoUrl } from './dom.js?v=41.0&rev=4';
-import { ICONS } from './icons.js?v=41.0&rev=4';
-import { elapsedSummary } from './wait-labels.js?v=41.0&rev=4';
+import { el as element, ensureStylesheet, petSymbol, previewPhotoUrl } from './dom.js?v=43.0&rev=1';
+import { ICONS } from './icons.js?v=43.0&rev=1';
+import { elapsedSummary } from './wait-labels.js?v=43.0&rev=1';
+import { dismissSheet, motionEnabled, play, stopMotion } from './motion.js?v=43.0&rev=1';
 
 
 const SPECIES = { cat: '貓', dog: '狗' };
@@ -12,11 +13,11 @@ let sequence = 0;
 
 window.addEventListener('popstate', event => {
   const entry = event.state?.[HISTORY_KEY];
-  if (activeProfile?.entry && entry?.key === activeProfile.entry.key) return;
+  if (activeProfile?.entry && !activeProfile.closing && entry?.key === activeProfile.entry.key) return;
   if (isListingId(entry?.listingId) && recentOptions) {
     showAnimal(entry.listingId, recentOptions, entry);
   } else {
-    activeProfile?.dialog.close();
+    dismissProfile(activeProfile);
   }
 });
 
@@ -53,7 +54,16 @@ function appendSource(root, label, url) {
   if (anchor) root.append(anchor);
 }
 
-function gallery(item, name) {
+function addPreview(host, src) {
+  if (!src) return;
+  const preview = element('img', 'as-preview');
+  preview.alt = '';
+  preview.draggable = false;
+  preview.src = src;
+  host.append(preview);
+}
+
+function gallery(item, name, previewSrc) {
   const area = element('section', 'as-gallery');
   area.setAttribute('aria-label', `${name} 的機構照片`);
   const images = [];
@@ -68,7 +78,9 @@ function gallery(item, name) {
   const cover = sourceUrl(item.photo_url, true);
   if (!images.length && cover) images.push(cover);
   if (!images.length) {
-    area.append(element('p', 'as-photo-empty', '這則檔案暫無可顯示的照片'));
+    const note = element('p', 'as-photo-empty');
+    note.append(petSymbol(item.species), '未載入本機相片');
+    area.append(note);
     return area;
   }
 
@@ -77,15 +89,39 @@ function gallery(item, name) {
   strip.setAttribute('aria-label', '照片輪播');
   for (const [index, url] of images.entries()) {
     const slide = element('figure', 'as-photo-slide');
+    if (!index) addPreview(slide, previewSrc);
     const placeholder = element('span', '', '照片暫不可讀');
     placeholder.hidden = true;
-    const picture = element('img');
+    const picture = element('img', 'as-original');
     picture.alt = `${name} 的機構照片${images.length > 1 ? ` ${index + 1}` : ''}`;
     picture.draggable = false;
     picture.loading = index ? 'lazy' : 'eager';
-    picture.addEventListener('error', () => { picture.hidden = true; placeholder.hidden = false; });
-    picture.src = previewPhotoUrl(url) || url;
-    slide.append(placeholder, picture);
+    const src = previewPhotoUrl(url) || url;
+    const retry = button('as-retry as-photo-retry', '重試相片', () => {
+      retry.hidden = placeholder.hidden = true;
+      picture.hidden = false;
+      picture.src = src;
+    }, '重試相片');
+    retry.hidden = true;
+    picture.decoding = 'async';
+    picture.addEventListener('error', () => {
+      picture.hidden = true;
+      retry.hidden = false;
+      placeholder.hidden = !!slide.querySelector('.as-preview');
+    });
+    picture.addEventListener('load', async () => {
+      try { await picture.decode?.(); } catch { /* the load event already succeeded */ }
+      if (!picture.naturalWidth || !slide.isConnected) return;
+      picture.classList.add('is-ready');
+      const preview = slide.querySelector('.as-preview');
+      if (!preview) return;
+      const fade = play(preview, [{opacity:1}, {opacity:0}]);
+      const clear = () => preview.remove();
+      if (fade) fade.finished.then(clear, clear);
+      else clear();
+    });
+    picture.src = src;
+    slide.append(placeholder, picture, retry);
     strip.append(slide);
   }
   area.append(strip);
@@ -108,7 +144,7 @@ function gallery(item, name) {
   }
   function go(index) {
     if (index < 0 || index >= images.length) return;
-    strip.scrollTo({ left:index * strip.clientWidth, behavior:'auto' });
+    strip.scrollTo({ left:index * strip.clientWidth, behavior:motionEnabled() ? 'smooth' : 'instant' });
     show(index);
   }
   strip.addEventListener('scroll', () => {
@@ -189,7 +225,7 @@ function appendFactRow(facts, seenLabels, label, value) {
   facts.append(fact);
 }
 
-function view(body, footer, item, onApply, fetchCurrentStory) {
+function view(body, footer, item, onApply, fetchCurrentStory, previewSrc) {
   const name = item.name || '名稱未公佈';
   const summary = element('section', 'as-card');
   const heading = element('h2', 'as-name', name);
@@ -269,7 +305,7 @@ function view(body, footer, item, onApply, fetchCurrentStory) {
   }
   const listed = ['listed', 'foster_option'].includes(item.status);
   const official = sourceUrl(item.official_action_url) || sourceUrl(item.source_url);
-  body.replaceChildren(gallery(item, name), summary, about, timeline(item));
+  body.replaceChildren(gallery(item, name, previewSrc), summary, about, timeline(item));
   updateSources(item.source_url);
   if (listed && official) {
     const label = item.status === 'foster_option' ? '向中心查詢領養或暫養' : '向中心查詢';
@@ -353,11 +389,12 @@ function stripAnimalUrl() {
   }
 }
 
-function buildProfileSkeleton() {
+function buildProfileSkeleton(previewSrc) {
   const wrap = element('div', 'as-skeleton');
   wrap.setAttribute('role', 'status');
   wrap.setAttribute('aria-label', '正在載入動物檔案');
   const photo = element('div', 'as-skel-photo');
+  addPreview(photo, previewSrc);
   const card1 = element('div', 'as-card');
   card1.append(
     element('div', 'as-skel-line is-kicker'),
@@ -374,9 +411,112 @@ function buildProfileSkeleton() {
   return wrap;
 }
 
+function isInFrame(image) {
+  if (!image?.isConnected || !image.naturalWidth) return false;
+  const rect = image.getBoundingClientRect();
+  const frame = document.getElementById('app-content').getBoundingClientRect();
+  const rail = image.closest('.mi-wait-rail')?.getBoundingClientRect() || frame;
+  const width = Math.min(frame.right,rail.right,rect.right) - Math.max(frame.left,rail.left,rect.left);
+  const height = Math.min(frame.bottom,rect.bottom) - Math.max(frame.top,rect.top);
+  return rect.width > 0 && rect.height > 0 && width >= rect.width * .75 && height >= rect.height * .75;
+}
+
+function findPhotoOrigin(id) {
+  const screen = document.querySelector('.app-screen:not([hidden])');
+  for (const card of screen?.querySelectorAll('[data-listing-id]') || []) {
+    if (card.dataset.listingId !== id || card.hasAttribute('data-removing')) continue;
+    const images = card.querySelectorAll('img:not([hidden])');
+    for (const img of images) {
+      if (isInFrame(img) && getComputedStyle(img).opacity !== '0') return img;
+    }
+  }
+}
+
+// Keep the image proportional. A changing crop connects square thumbs,
+// tilted prints and wide card covers to the same gallery frame.
+function movePhoto(profile, reverse = false) {
+  const {dialog, origin} = profile;
+  const slot = dialog.querySelector('.as-skel-photo, .as-photo-strip');
+  if (!motionEnabled() || !slot || !isInFrame(origin) ||
+      origin.closest('[data-listing-id]')?.dataset.listingId !== dialog.dataset.listingId ||
+      slot.scrollLeft > 1 || dialog.querySelector('.as-scroll').scrollTop > 8) return null;
+  const start = origin.getBoundingClientRect();
+  const end = slot.getBoundingClientRect();
+  const shell = dialog.getBoundingClientRect();
+  if (!end.width || !end.height) return null;
+  const print = origin.closest('.hero-photo');
+  const tilt = print ? getComputedStyle(print).getPropertyValue('--tilt').trim() : '0deg';
+  const w = print ? origin.offsetWidth : start.width;
+  const h = print ? origin.offsetHeight : start.height;
+  const scale = Math.max(w / end.width, h / end.height);
+  const cropX = (end.width - w / scale) / 2;
+  const cropY = (end.height - h / scale) / 2;
+  const x = start.left + start.width / 2 - end.left - end.width / 2;
+  const y = start.top + start.height / 2 - end.top - end.height / 2;
+  const radius = print ? 6 : Math.min(24, w / 4);
+  const photo = element('img','as-flight');
+  photo.alt = '';
+  photo.src = origin.currentSrc;
+  Object.assign(photo.style, {
+    left: (end.left - shell.left - dialog.clientLeft) + 'px', top: (end.top - shell.top - dialog.clientTop) + 'px',
+    width: end.width + 'px', height: end.height + 'px',
+  });
+  dialog.append(photo);
+  const collapsed = {
+    transform: `translate(${x}px,${y}px) rotate(${tilt}) scale(${scale})`,
+    clipPath: `inset(${cropY}px ${cropX}px round ${radius / scale}px)`,
+  };
+  const expanded = {transform:'translate(0px,0px) rotate(0deg) scale(1)',clipPath:'inset(0px 0px round 26px)'};
+  const flight = play(photo, reverse ? [expanded, collapsed] : [collapsed, expanded], {
+    duration:reverse ? 250 : 325, easing:'cubic-bezier(.26,.72,.2,1)', fill:'both',
+  });
+  if (!reverse) {
+    const remove = () => {
+      photo.remove();
+      if (profile.flight === flight) profile.flight = null;
+    };
+    flight.finished.then(remove,remove);
+    play(photo, [{opacity:1}, {opacity:0}], {delay:245,duration:80,fill:'both'});
+  }
+  return flight;
+}
+
+function revealProfile(profile) {
+  const {dialog} = profile;
+  profile.flight = movePhoto(profile);
+  if (!profile.flight) {
+    play(dialog, [{opacity:0, transform:'translateY(14px)'},{opacity:1,transform:'none'}], {duration:240});
+    return;
+  }
+  play(dialog.querySelector('.as-paper'), [{opacity:0},{opacity:1}], {duration:250});
+  play(dialog.querySelector('.as-top'), [{opacity:0},{opacity:1}], {delay:50});
+  play(dialog.querySelector('.as-scroll'), [{opacity:0},{opacity:1}], {duration:120,delay:150});
+  // A real touch can take over before the photo arrives.
+  const interrupt = () => { if (profile.flight && !profile.closing) stopMotion(dialog); };
+  dialog.addEventListener('pointerdown', interrupt, {once:true, passive:true});
+  dialog.addEventListener('wheel', interrupt, {once:true, passive:true});
+}
+
+function dismissProfile(profile) {
+  if (!profile?.dialog.open || profile.closing) return;
+  const {dialog} = profile;
+  profile.closing = true;
+  stopMotion(dialog);
+  const exit = movePhoto(profile, true);
+  if (!exit) return dismissSheet(dialog);
+  dialog.dataset.leaving = '';
+  dialog.inert = true;
+  for (const part of dialog.querySelectorAll('.as-top,.as-scroll,.as-bottom,.as-paper')) {
+    play(part, [{opacity:1}, {opacity:0}], {duration:175,fill:'forwards'});
+  }
+  const finish = () => { if (dialog.open) dialog.close(); };
+  exit.finished.then(finish,finish);
+}
+
 export function closeAnimal() {
   if (!activeProfile?.dialog.open) return false;
   const profile = activeProfile;
+  if (profile.closing) return true;
   if (profile.entry && !profile.entry.initialDeepLink && history.state?.[HISTORY_KEY]?.key === profile.entry.key) {
     if (!profile.returning) {
       profile.returning = true;
@@ -384,7 +524,7 @@ export function closeAnimal() {
     }
   } else {
     stripAnimalUrl();
-    profile.dialog.close();
+    dismissProfile(profile);
   }
   return true;
 }
@@ -414,8 +554,10 @@ export function openAnimal(listingId, options, initialDetail) {
 }
 
 function showAnimal(listingId, { api, isSaved, toggleSaved, onShare, onApply, onClose }, entry, initialDetail) {
-  if (activeProfile?.dialog.open && activeProfile.dialog.dataset.listingId === listingId && activeProfile.entry?.key === entry?.key) return;
+  if (activeProfile?.dialog.open && !activeProfile.closing && activeProfile.dialog.dataset.listingId === listingId && activeProfile.entry?.key === entry?.key) return;
   const previousFocus = document.activeElement;
+  const origin = findPhotoOrigin(listingId);
+  const previewSrc = origin?.currentSrc;
   activeProfile?.dialog.close();
   ensureStylesheet('/static/profile.css', 'animal-sheet-styles').catch(() => {});
   const dialog = element('dialog', 'animal-sheet');
@@ -455,15 +597,17 @@ function showAnimal(listingId, { api, isSaved, toggleSaved, onShare, onApply, on
   const body = element('div', 'as-scroll');
   const footer = element('div', 'as-bottom');
   footer.hidden = true;
-  dialog.append(top, body, footer);
+  const surface = element('div', 'as-paper');
+  dialog.append(surface, top, body, footer);
   document.body.append(dialog);
-  const profile = { dialog, entry, returning:false };
+  const profile = { dialog, entry, origin, returning:false, closing:false };
   activeProfile = profile;
   dialog.addEventListener('cancel', event => {
     event.preventDefault();
     closeAnimal();
   });
   dialog.addEventListener('close', () => {
+    stopMotion(dialog);
     dialog.remove();
     if (activeProfile !== profile) return;
     activeProfile = null;
@@ -474,13 +618,13 @@ function showAnimal(listingId, { api, isSaved, toggleSaved, onShare, onApply, on
 
   async function load() {
     body.setAttribute('aria-busy', 'true');
-    body.replaceChildren(buildProfileSkeleton());
+    body.replaceChildren(buildProfileSkeleton(previewSrc));
     let fetched = false;
     try {
       const detail = initialDetail || api.get(`/api/listings/${encodeURIComponent(listingId)}`);
       initialDetail = null;
       item = await detail;
-      if (!dialog.open) return;
+      if (!dialog.open || profile.closing) return;
       fetched = true;
       if (item?.id !== listingId) throw new Error('Unexpected profile response');
       const viewHandle = view(
@@ -489,12 +633,17 @@ function showAnimal(listingId, { api, isSaved, toggleSaved, onShare, onApply, on
         item,
         onApply && ((_item, control) => runAction(control, onApply, '暫時無法開啟申請流程。')),
         () => api.get(`/api/listings/${encodeURIComponent(listingId)}/story`, {refresh:true}),
+        previewSrc,
       );
       dialog.removeAttribute('aria-label');
       dialog.setAttribute('aria-labelledby', 'mobile-animal-name');
       share.hidden = !onShare;
       save.hidden = !toggleSaved;
       updateActions();
+      play(body.querySelector('.as-card'), [{opacity:0,transform:'translateY(10px)'},{opacity:1,transform:'none'}],
+        {duration:250, delay:profile.flight ? 125 : 0});
+      if (!footer.hidden) play(footer, [{opacity:0,transform:'translateY(15px)'},{opacity:1,transform:'none'}],
+        {duration:245, delay:profile.flight ? 175 : 65});
 
       api.get(`/api/listings/${encodeURIComponent(listingId)}/story`)
         .then(story => {
@@ -506,7 +655,7 @@ function showAnimal(listingId, { api, isSaved, toggleSaved, onShare, onApply, on
           viewHandle.markStoryFallback(cause);
         });
     } catch (cause) {
-      if (!dialog.open) return;
+      if (!dialog.open || profile.closing) return;
       const error = element('div', 'as-card as-loading');
       error.setAttribute('role', 'alert');
       footer.hidden = true;
@@ -528,4 +677,5 @@ function showAnimal(listingId, { api, isSaved, toggleSaved, onShare, onApply, on
     } finally { body.setAttribute('aria-busy', 'false'); }
   }
   void load();
+  revealProfile(profile);
 }

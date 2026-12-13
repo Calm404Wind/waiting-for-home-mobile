@@ -1,0 +1,22 @@
+# Local-only demo. Use its own Mongo volume and never mount the photo archive.
+name: wfh-lite
+services:
+  mongo:
+    extends:
+      file: compose.yaml
+      service: mongo
+    restart: "no"
+
+  app:
+    build: .
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      ADOPTION_MONGO_URI: mongodb://mongo:27017
+    ports:
+      - "127.0.0.1:${DEMO_PORT:-8047}:8047"
+    command: ["sh", "-ec", "python tools/restore_catalogue.py && exec python -m backend --host 0.0.0.0"]
+
+volumes:
+  mongo-data:

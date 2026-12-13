@@ -1,3 +1,5 @@
+import { dismissSheet, play } from './motion.js?v=43.0&rev=1';
+
 const AFCD = 'https://www.pets.gov.hk/tc_chi/proper_care_of_pets/before_getting_a_pet.html';
 const PROCESS = 'https://www.spca.org.hk/adoption/adoption-services/adoption-process/';
 const CAT_CARE = 'https://www.pets.gov.hk/tc_chi/proper_care_of_pets/cats/proper-care.html';
@@ -89,7 +91,11 @@ function sheet(kickerText, title, render) {
   const close = node('button', '‹ 返回', 'app-action app-action-soft');
   close.type = 'button';
   close.autofocus = true;
-  close.onclick = () => dialog.close();
+  close.onclick = () => dismissSheet(dialog);
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    dismissSheet(dialog);
+  });
   bar.append(node('strong', kickerText), close);
   const body = node('div', '', 'learn-body');
   const heading = node('h2', title);
@@ -141,6 +147,13 @@ export function mountArticles(root) {
   let index = 0;
   let paused = false;
   let swiped = false;
+  let gesture = null;
+  let settling = null;
+  // Keep the current slide centred between its two neighbours. Wrapping from
+  // the last article to the first then travels one card, with no cloned links.
+  track.style.transition = 'none';
+  track.style.transform = 'translateX(-100%)';
+  viewport.style.userSelect = 'none';
 
   const slides = articles.map((article, i) => {
     const slide = node('button', '', `learn-slide learn-slide-${article.art}`);
@@ -163,7 +176,7 @@ export function mountArticles(root) {
 
     slide.append(art, body);
     slide.addEventListener('click', event => {
-      if (swiped) {
+      if (swiped && event.detail) {
         swiped = false;
         event.preventDefault();
         return;
@@ -216,12 +229,16 @@ export function mountArticles(root) {
   carousel.append(viewport, controls);
   root.append(carousel);
 
-  function goToSlide(nextIndex) {
+  function goToSlide(nextIndex, offset = 0) {
     const total = articles.length;
+    const previous = index;
     index = ((nextIndex % total) + total) % total;
-    track.style.transform = `translate3d(-${index * 100}%, 0, 0)`;
+    const delta = previous === index ? 0 : (previous + 1) % total === index ? 1 : -1;
+    settling?.cancel();
+    track.style.transform = 'translateX(-100%)';
     slides.forEach((slide, i) => {
       const active = i === index;
+      slide.style.order = (i - index + total + 1) % total;
       slide.inert = !active;
       slide.tabIndex = active ? 0 : -1;
       slide.setAttribute('aria-hidden', String(!active));
@@ -232,13 +249,19 @@ export function mountArticles(root) {
       if (active) dot.setAttribute('aria-current', 'true');
       else dot.removeAttribute('aria-current');
     });
+    if (delta || offset) {
+      settling = play(track, [
+        { transform: `translateX(calc(${(delta - 1) * 100}% + ${offset}px))` },
+        { transform: 'translateX(-100%)' },
+      ], { duration: 320 });
+    }
   }
 
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let timerId = 0;
 
   function canAutoPlay() {
-    if (paused || reducedMotion.matches || document.hidden) return false;
+    if (gesture || paused || reducedMotion.matches || document.hidden) return false;
     const homeScreen = document.getElementById('home');
     if (homeScreen && homeScreen.hidden) return false;
     if (document.querySelector('dialog[open]')) return false;
@@ -252,32 +275,40 @@ export function mountArticles(root) {
     }, 3800);
   }
 
-  let startX = 0;
-  let startY = 0;
-  let tracking = false;
-
   viewport.addEventListener('pointerdown', event => {
-    startX = event.clientX;
-    startY = event.clientY;
-    tracking = true;
+    if (!event.isPrimary || event.button !== 0) return;
+    gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, width: viewport.clientWidth, offset: 0 };
     swiped = false;
   });
 
-  viewport.addEventListener('pointerup', event => {
-    if (!tracking) return;
-    tracking = false;
-    const dx = event.clientX - startX;
-    const dy = event.clientY - startY;
-    if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+  viewport.addEventListener('pointermove', event => {
+    if (gesture?.id !== event.pointerId) return;
+    const dx = event.clientX - gesture.x;
+    if (!swiped) {
+      if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(event.clientY - gesture.y) * 1.2) return;
       swiped = true;
-      goToSlide(dx < 0 ? index + 1 : index - 1);
-      restartTimer();
+      viewport.setPointerCapture(event.pointerId);
+      settling?.cancel();
     }
+    gesture.offset = Math.max(-gesture.width, Math.min(gesture.width, dx));
+    track.style.transform = `translateX(calc(-100% + ${gesture.offset}px))`;
   });
 
-  viewport.addEventListener('pointercancel', () => {
-    tracking = false;
+  function endGesture(event) {
+    if (gesture?.id !== event.pointerId) return;
+    const { offset } = gesture;
+    gesture = null;
+    if (!swiped) return;
+    const advance = event.type === 'pointerup' && Math.abs(offset) > 36;
+    goToSlide(advance ? index - Math.sign(offset) : index, offset);
+    restartTimer();
+  }
+  viewport.addEventListener('pointerup', endGesture);
+  viewport.addEventListener('pointercancel', endGesture);
+  viewport.addEventListener('lostpointercapture', event => {
+    if (event.target === viewport) endGesture(event);
   });
+  viewport.addEventListener('pointerleave', event => { if (!swiped) endGesture(event); });
 
   carousel.addEventListener('mouseenter', () => { paused = true; });
   carousel.addEventListener('mouseleave', () => { paused = false; });
@@ -291,6 +322,7 @@ export function mountArticles(root) {
 
   stopActiveCarousel = () => {
     if (timerId) clearInterval(timerId);
+    settling?.cancel();
   };
 }
 

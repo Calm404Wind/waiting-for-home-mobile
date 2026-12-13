@@ -1,5 +1,6 @@
-import { ASSET_QUERY, el as makeElement, ensureStylesheet } from './dom.js?v=41.0&rev=4';
-import { ICONS } from './icons.js?v=41.0&rev=4';
+import { ASSET_QUERY, el as makeElement, ensureStylesheet } from './dom.js?v=43.0&rev=1';
+import { ICONS } from './icons.js?v=43.0&rev=1';
+import { dismissSheet } from './motion.js?v=43.0&rev=1';
 
 let qrModulePromise = null;
 function loadQrCode() {
@@ -62,11 +63,11 @@ function makeSheet(title) {
   }
   let returning = false;
   const onPopState = event => {
-    if (event.state?.[HISTORY_KEY] !== entry) dialog.close();
+    if (event.state?.[HISTORY_KEY] !== entry) dismissSheet(dialog);
   };
   function dismiss() {
     if (!entry || history.state?.[HISTORY_KEY] !== entry) {
-      dialog.close();
+      dismissSheet(dialog);
       return;
     }
     if (!returning) {
@@ -242,6 +243,11 @@ export async function openShare(item) {
     photo = makeElement('img', 'pet-share-photo');
     photo.alt = `${name} 的機構照片`;
     photo.referrerPolicy = 'no-referrer';
+    photo.decoding = 'async';
+    photo.addEventListener('load', async () => {
+      await photo.decode?.().catch(() => {});
+      if (photo.isConnected && photo.naturalWidth) photo.classList.add('is-ready');
+    }, { once: true });
     photo.addEventListener('error', () => {
       photo.hidden = true;
     }, { once: true });
@@ -288,16 +294,21 @@ function showChecklist(item, official) {
   const progress = makeElement('progress');
   progress.max = PREPARATION.length;
   progress.setAttribute('aria-label', '領養準備確認進度');
+  const track = makeElement('div', 'wfh-progress-track');
+  track.append(progress);
   const count = makeElement('span');
   count.setAttribute('aria-live', 'polite');
-  progressWrap.append(progress, count);
+  progressWrap.append(track, count);
   body.append(progressWrap);
 
   const choices = PREPARATION.map(text => {
     const label = makeElement('label', 'pet-apply-check');
     const input = document.createElement('input');
     input.type = 'checkbox';
-    label.append(input, makeElement('span', '', text));
+    const mark = makeElement('span', 'pet-apply-mark');
+    mark.append(input);
+    mark.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4 10l4 4 8-8" pathLength="1"/></svg>');
+    label.append(mark, makeElement('span', '', text));
     body.append(label);
     return input;
   });
@@ -311,10 +322,12 @@ function showChecklist(item, official) {
     out.click();
     dismiss();
   });
+  confirm.insertAdjacentHTML('afterbegin', ICONS.paw);
 
   function update() {
     const completed = choices.filter(input => input.checked).length;
     progress.value = completed;
+    track.style.setProperty('--progress', completed / PREPARATION.length);
     count.textContent = `${completed} / ${PREPARATION.length} 項已確認`;
     confirm.disabled = completed !== PREPARATION.length;
   }

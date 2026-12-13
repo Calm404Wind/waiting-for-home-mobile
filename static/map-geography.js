@@ -1,5 +1,5 @@
-import { districtLandRings } from './hk-district-land.js?v=41.0&rev=4';
-import { regionOf } from './map-regions.js?v=41.0&rev=4';
+import { districtLandRings } from './hk-district-land.js?v=43.0&rev=1';
+import { regionOf } from './map-regions.js?v=43.0&rev=1';
 export const districtName = feature => feature.properties?.name_zh || feature.properties?.['地區'] || '';
 
 function polygonsOf(geometry) {

@@ -1,4 +1,66 @@
-# 等一個家｜手機 Demo
+# 等一個家｜香港貓狗領養 Demo
+
+## v43.0 輕量版 · Windows / macOS 一鍵啟動
+
+**給老師和組員快速試用。** 輕量版包含完整前端、FastAPI 後端和兩期 MongoDB 名錄。首次啟動會自動建立資料庫、匯入資料、檢查服務並開啟瀏覽器。無需在電腦另裝 Python 或 MongoDB，也不用下載約 3.69 GB 的動物原圖。
+
+1. 安裝 [Docker Desktop](https://www.docker.com/products/docker-desktop/)，開啟一次並完成初始設定。Windows 使用 Linux 容器。首次建置需要連網下載 Docker 映像和 Python 套件。
+2. 把收到的 ZIP **完整解壓**到同一個資料夾，或使用含下表啟動檔的原始碼版本。保留 `compose.yaml`、`compose.lite.yaml`、`data/` 等檔案的相對位置。
+3. 依照作業系統雙擊「啟動」檔。等視窗顯示就緒，瀏覽器會自動打開首頁。
+
+| 系統 | 啟動或再次開啟 | 停止並保留資料 |
+| --- | --- | --- |
+| Windows | [Start-Windows.cmd](Start-Windows.cmd) | [Stop-Windows.cmd](Stop-Windows.cmd) |
+| macOS | [Start-macOS.command](Start-macOS.command) | [Stop-macOS.command](Stop-macOS.command) |
+
+預設網址為 [http://localhost:8047/#home](http://localhost:8047/#home)。如果連接埠已被佔用，啟動器會在 8047 至 8146 之間選擇可用的連接埠。**以啟動視窗顯示的網址為準**。已在執行的輕量版會沿用原來的連接埠。
+
+關閉瀏覽器後，服務仍會運行。請使用上表的停止檔關閉服務。下次雙擊啟動檔即可，輕量版帳戶、收藏和自評會保留在這台電腦的 Docker 資料卷。
+
+### 可以怎麼試
+
+| 想查看的內容 | 操作及預期結果 |
+| --- | --- |
+| 名錄與探索 | 首頁應顯示 1,116 則待領養檔案，貓 488 則、狗 628 則。點貓或狗的相框可篩選物種。 |
+| 檔案與來源 | 在探索搜尋 `6A`，打開檔案看機構介紹、官網原帖和觀察紀錄。 |
+| 數據圖表 | 在「數據」切換地圖、等待、年齡、趨勢和流向。可在等待圖點選 Bailey 並查閱故事。 |
+| 我的 | 可用訪客身分瀏覽及自評。需要保存時，在輕量版建立本機測試帳戶。 |
+
+統計來自 **2026 年 10 月 20 日和 11 月 23 日** 兩期收錄資料。首頁數字按 11 月名錄的待領養刊登計算。輕量版保留歷史紀錄與照片來源資料，**不掛載動物照片封存**。滑卡以貓狗圖示及有提供的介紹代替相片。「未載入本機相片」不代表機構沒有發佈照片。官網原帖、即時更新、部分中心圖片和網絡字體仍可能需要連網。
+
+### 更新、檢查及常見問題
+
+以下命令在解壓後的專案根目錄執行。一般雙擊啟動會沿用現有映像。**更換原始碼或解壓新版後，請執行一次更新**，以目前資料夾的程式重新建置。更新不會自動從 GitHub 下載新程式。
+
+| 操作 | Windows PowerShell | macOS 終端機 |
+| --- | --- | --- |
+| 啟動 | `.\Start-Windows.cmd` | `bash ./Start-macOS.command` |
+| 啟動但不開瀏覽器 | `.\Start-Windows.cmd -NoBrowser` | `bash ./Start-macOS.command --no-browser` |
+| 更新後啟動 | `.\Start-Windows.cmd -Update` | `bash ./Start-macOS.command --update` |
+| 停止 | `.\Stop-Windows.cmd` | `bash ./Stop-macOS.command` |
+
+- **macOS 雙擊沒有執行權限**。確認來源可信後，可直接用上表的 `bash` 命令。要恢復雙擊權限，可執行 `chmod +x Start-macOS.command Stop-macOS.command`。
+- **Windows 不允許執行 PowerShell 腳本**。可在確認 Docker Desktop 已運行後使用下方的通用 Compose 命令，無需更改系統執行原則。
+- **首次啟動失敗**。檢查 Docker Desktop 是否完成啟動及網絡是否可用。執行 `docker compose -p wfh-lite -f compose.lite.yaml logs --tail 40 app mongo` 查看日誌。
+- **瀏覽器沒有開啟**。按啟動視窗的實際連接埠，在瀏覽器查看 [連線狀態](http://localhost:8047/api/health)。正常回應含 `"ok":true` 和 `"source":"mongodb"`。
+
+通用指令適用於已啟動 Docker 的電腦。手動操作預設使用 8047，沒有自動避讓或開啟瀏覽器功能。請在服務就緒後手動開啟上方首頁。
+
+```sh
+docker compose -p wfh-lite -f compose.lite.yaml up -d --build
+```
+
+結束測試時執行下列命令。
+
+```sh
+docker compose -p wfh-lite -f compose.lite.yaml stop
+```
+
+輕量版只監聽本機，使用獨立的 `wfh-lite` 專案與 `wfh-lite_mongo-data` 資料卷。同一 Docker 環境中的輕量版副本共用這個專案。小組公開站的帳戶不會同步過來。請保留資料卷，刪除它會一併移除輕量版帳戶和收藏。
+
+---
+
+## 選用的完整版本與主機部署
 
 香港貓狗領養資料專題的手機 Demo。可以滑卡探索、查閱領養指南、看中心地圖和統計，並從動物檔案追查照片、原始來源與兩期領養狀態。也可在本機註冊測試帳戶、收藏、分享和完成申請清單。
 
@@ -6,7 +68,9 @@
 
 在「數據 → 等待」可以左右滑動瀏覽年齡組，雙指縮放至 50% 至 250%，點擊百分比回到 100%。點選紅點或灰點可查看對應的動物卡片、故事、起算依據及機構原文。只有月份的紀錄以估算範圍顯示。獲救至快照的時間可能包含醫療和暫養期。動物檔案預設顯示已收錄的機構介紹和記錄日期。支援更新的機構會另有按鈕，可查閱官網目前的文字。
 
-## 啟動完整 Demo
+### 選用完整照片版
+
+只有需要查看動物照片時才需執行本節。若輕量版已佔用 8047，請先使用對應的停止檔。完整版與輕量版各自保存資料。
 
 1. 複製或下載此倉庫。從 [GitHub Release](https://github.com/Calm404Wind/waiting-for-home-mobile/releases/tag/demo-2026-11-23) 下載 `photos-01.zip` 至 `photos-06.zip`，放到專案根目錄的 `photo-packs/`。
 2. 在專案根目錄執行以下指令。照片還原需要 Python 3.11 或以上，服務由 Docker Compose 啟動。
@@ -16,7 +80,7 @@
    docker compose up --build
    ```
 
-3. 開啟 [手機 Demo](http://127.0.0.1:8047/)。首頁的 Verity 個案可查看 10 月 20 日待領養、11 月 23 日已領養的兩次觀察。數據頁可查看中心地圖和各中心的來源。
+3. 開啟 [完整照片版](http://127.0.0.1:8047/)。首頁的 Verity 個案可查看 10 月 20 日待領養、11 月 23 日已領養的兩次觀察。數據頁可查看中心地圖和各中心的來源。
 
 Compose 會啟動 MongoDB、匯入隨倉庫附上的兩期目錄，再啟動 FastAPI。照片程式會驗證每個壓縮檔的 SHA-256，並把檔案放到 `archive/`。只想核對資料與互動邏輯時，可先啟動 Compose，動物照片會在還原後供應。
 
@@ -41,9 +105,9 @@ python -m pip install -r requirements-test.txt
 python -m unittest discover -s backend -t .
 ```
 
-## 小組固定測試網址（現有 Windows 主機）
+### 小組固定測試網址（只適用於已配置的 Windows 主機）
 
-在已部署 Demo 的 Windows 電腦上，可直接雙擊專案根目錄的啟動檔：
+以下兩個舊入口需要原有的主機設定。首次安裝輕量版請用文首的 `Start-Windows.cmd` 或 `Start-macOS.command`。
 
 - **[Start-Local.cmd](Start-Local.cmd)** 開啟本機首頁，可離線使用本機名錄和已下載的動物照片。它不切換小組分享狀態。
 - **[Start-Group.cmd](Start-Group.cmd)** 啟動本機服務、小組閘道及固定網址轉送，確認公開登入頁可用後開啟瀏覽器。組員使用原有帳戶和密鑰登入。

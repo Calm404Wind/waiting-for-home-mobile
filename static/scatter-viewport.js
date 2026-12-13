@@ -7,6 +7,37 @@ export function bindScatterViewport(viewport, {onScale, onViewChange, onTap}) {
   let touch = null;
   let mouse = null;
   let suppressClick = false;
+  let panFrame = 0;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+
+  // The rail can guide the chart, but a user's pinch, pan or wheel always
+  // owns the viewport. Keep both axes in sync with each intermediate frame.
+  function stopPan() {
+    cancelAnimationFrame(panFrame);
+    panFrame = 0;
+  }
+  function reveal(x, y, margin, animate = true) {
+    stopPan();
+    const {clientWidth:w, clientHeight:h, scrollLeft:left, scrollTop:top} = viewport;
+    if (!w || !h || touch || mouse) return;
+    const target = (value, offset, size, max) =>
+      value < offset + margin || value > offset + size - margin
+        ? Math.min(max, Math.max(0, value - size / 2)) : offset;
+    const dx = target(x * scale, left, w, viewport.scrollWidth - w) - left;
+    const dy = target(y * scale, top, h, viewport.scrollHeight - h) - top;
+    if (!dx && !dy) return;
+    const start = performance.now();
+    function step(time) {
+      if (!viewport.isConnected || !viewport.clientWidth) return stopPan();
+      const t = !animate || reduced.matches ? 1 : Math.max(0, Math.min(1, (time - start) / 230));
+      const k = 1 - (1 - t) ** 3;
+      viewport.scrollLeft = left + dx * k;
+      viewport.scrollTop = top + dy * k;
+      onViewChange();
+      panFrame = t < 1 ? requestAnimationFrame(step) : 0;
+    }
+    step(start);
+  }
 
   function localPoint(clientX, clientY) {
     const bounds = viewport.getBoundingClientRect();
@@ -18,6 +49,7 @@ export function bindScatterViewport(viewport, {onScale, onViewChange, onTap}) {
   }
 
   function applyScale(next, anchor, point) {
+    stopPan();
     const clamped = Math.max(MIN_SCATTER_SCALE, Math.min(MAX_SCATTER_SCALE, next));
     if (clamped !== scale) {
       scale = clamped;
@@ -54,6 +86,7 @@ export function bindScatterViewport(viewport, {onScale, onViewChange, onTap}) {
   }
 
   viewport.addEventListener('touchstart', event => {
+    stopPan();
     const fingers = contacts(event);
     if (!fingers.length) return;
     if (!touch) {
@@ -105,6 +138,7 @@ export function bindScatterViewport(viewport, {onScale, onViewChange, onTap}) {
   viewport.addEventListener('touchcancel', () => { touch = null; suppressClick = true; }, {passive: true});
 
   viewport.addEventListener('pointerdown', event => {
+    stopPan();
     if (event.pointerType === 'touch' || !event.isPrimary || event.button !== 0) return;
     suppressClick = false;
     mouse = {id: event.pointerId, x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop};
@@ -138,6 +172,7 @@ export function bindScatterViewport(viewport, {onScale, onViewChange, onTap}) {
   viewport.addEventListener('scroll', onViewChange, {passive: true});
 
   viewport.addEventListener('wheel', event => {
+    stopPan();
     if (!event.ctrlKey || !event.cancelable) return;
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
@@ -145,11 +180,12 @@ export function bindScatterViewport(viewport, {onScale, onViewChange, onTap}) {
   }, {passive: false});
 
   viewport.addEventListener('keydown', event => {
+    stopPan();
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const target = {'+': scale * 1.25, '=': scale * 1.25, '-': scale / 1.25, '0': 1}[event.key];
     if (target === undefined) return;
     event.preventDefault();
     zoomTo(target);
   });
-  return {zoomBy: factor => zoomTo(scale * factor), reset: () => zoomTo(1), get scale() { return scale; }};
+  return {zoomBy: factor => zoomTo(scale * factor), reset: () => zoomTo(1), reveal, stopPan, get scale() { return scale; }};
 }

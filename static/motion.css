@@ -1,0 +1,113 @@
+:root {
+  --motion-fast: 110ms;
+  --motion-ui: 180ms;
+  --motion-page: 250ms;
+  --motion-sheet: 320ms;
+  --motion-spring: 360ms;
+  --motion-data: 550ms;
+  --motion-ease: cubic-bezier(.2,.8,.25,1);
+  --motion-pop: cubic-bezier(.22,1.28,.36,1);
+}
+
+.wfh-progress-track {
+  display: block;
+  position: relative;
+  height: 8px;
+  overflow: hidden;
+  background: #efdfce;
+  border-radius: 999px;
+}
+.wfh-progress-track progress { opacity: 0; display: block; width: 100%; height: 100%; }
+.wfh-progress-track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #ef9959, #cf5f23);
+  transform-origin: left;
+  transform: scaleX(var(--progress,0));
+  transition: transform var(--motion-page) var(--motion-ease);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.wfa-dialog,.learn-modal,.pet-action-sheet)[open] {
+    animation: motion-dialog-in var(--motion-sheet) var(--motion-ease);
+  }
+  .pet-action-sheet[open] { --sheet-start: translateY(64px); }
+  :is(.animal-sheet,.wfa-dialog,.learn-modal,.pet-action-sheet)[open]::backdrop {
+    animation: motion-shade var(--motion-page) ease-out;
+  }
+  :is(.animal-sheet,.wfa-dialog,.learn-modal,.pet-action-sheet)[data-leaving]::backdrop {
+    animation: motion-unshade var(--motion-ui) ease-in forwards;
+  }
+}
+@keyframes motion-dialog-in {
+  from { opacity: 0; transform: var(--sheet-start, translateY(18px) scale(.978)); }
+}
+@keyframes motion-shade { from { opacity: 0; } }
+@keyframes motion-unshade { to { opacity: 0; } }
+
+/* Track the icon centre instead of stretching a background across the label. */
+.app-tabs { isolation: isolate; }
+.app-tabs[data-pill]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  width: 42px;
+  height: 30px;
+  border-radius: 13px;
+  background: #fbe3cf;
+  transform: translate(var(--pill-x),var(--pill-y));
+  transition: transform 220ms var(--motion-ease);
+  pointer-events: none;
+}
+.app-tabs[data-pill] a[aria-current="page"] .nav-icon { background: transparent; }
+.app-tabs .nav-icon svg { transition: transform var(--motion-page) var(--motion-pop); }
+.app-tabs [aria-current="page"] .nav-icon svg { transform: scale(1.1); }
+
+.motion-track-print {
+  position: absolute;
+  z-index: 5;
+  color: var(--app-cta-end);
+  pointer-events: none;
+  width: 17px;
+  height: 17px;
+}
+.overview-animals strong[data-rolling] { position: relative; }
+.overview-animals strong[data-rolling] > span { opacity: 0; }
+.overview-animals strong[data-rolling]::after {
+  content: attr(data-rolling);
+  content: attr(data-rolling) / "";
+  position: absolute;
+  inset: 0;
+}
+.overview-species-card strong { font-variant-numeric: tabular-nums; }
+.overview-ratio-bar { transform-origin: left; }
+#saved-list { position: relative; }
+.saved-card[data-removing] { position: absolute; pointer-events: none; margin: 0; z-index: 1; }
+.saved-remove[aria-busy="true"] { opacity: .55; cursor: wait; }
+
+/* Quiet, short loads. The status text remains available to assistive technology. */
+:is(.wfh-module-skeleton, .mobile-insights, .swipe-skeleton) .wfh-pet-loader {
+  animation: motion-reveal .15s ease-out .5s backwards;
+}
+@keyframes motion-reveal { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .wfh-module-skeleton:not(:has(.wfh-deck-opening-photo)), .swipe-skeleton, .mi-skeleton {
+    animation: motion-reveal .12s ease-out .15s backwards;
+  }
+  .explore-button:active { transform: scale(.96); transition-duration: var(--motion-fast); }
+  .explore-button:active .explore-arrow { transform: translate(3px,-3px) rotate(8deg) scale(1.1); }
+  .hero-photo:active { z-index: 3; transform: rotate(0) scale(1.05); }
+  .hero-pets-pair:has(.hero-photo:active) .hero-photo:not(:active) { transform: rotate(var(--tilt)) scale(.94); }
+  .home-screen :is(.home-age-teaser,.overview-org-link,.overview-more-pill,.overview-species-card,.story-wait-link),
+  .saved-open, .saved-remove { transition: scale var(--motion-fast) var(--motion-ease), background-color var(--motion-ui); }
+  .home-screen :is(.home-age-teaser,.overview-org-link,.overview-more-pill,.overview-species-card,.story-wait-link):active,
+  .saved-open:active, .saved-remove:active { scale: .97; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-tabs [aria-current="page"] .nav-icon svg { transform: none; }
+  .app-tabs a:active, .explore-button:active { transform: none; }
+  :is(.wfh-module-skeleton, .mobile-insights, .swipe-skeleton) .wfh-pet-loader { animation: none; }
+}

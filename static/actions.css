@@ -56,7 +56,7 @@
   background: #ffffff;
   color: #54392c;
   font-size: 1.35rem;
-  transition: background-color 160ms ease, transform 140ms ease;
+  transition: background-color var(--motion-ui) ease, transform var(--motion-fast) var(--motion-ease);
 }
 .pet-action-dismiss:hover { background: #fde6cf; }
 .pet-action-dismiss:active { transform: scale(0.95); }
@@ -108,7 +108,10 @@
   object-fit: cover;
   object-position: center 36%;
   display: block;
+  opacity: 0;
+  transition: opacity var(--motion-ui) ease;
 }
+.pet-share-photo.is-ready { opacity: 1; }
 
 .pet-share-details {
   margin-top: 14px;
@@ -172,10 +175,10 @@
   justify-content: center;
   text-align: center;
   cursor: pointer;
-  transition: background-color 160ms ease, transform 140ms ease, box-shadow 160ms ease;
+  transition: background-color var(--motion-ui) ease, transform var(--motion-fast) var(--motion-ease), box-shadow var(--motion-ui) ease;
 }
 .pet-action-button:hover { background: #fff3e2; }
-.pet-action-button:active { transform: scale(0.97); }
+.pet-action-button:active:enabled { transform: scale(0.97); }
 .pet-action-button.primary {
   background: linear-gradient(135deg, #e27832 0%, var(--app-cta-end) 100%);
   border-color: transparent;
@@ -192,7 +195,9 @@
   color: #705a4b;
   box-shadow: none;
 }
-.pet-action-button.wide { display: flex; width: 100%; margin-top: 14px; min-height: 50px; }
+.pet-action-button.wide { display: flex; width: 100%; gap: 7px; margin-top: 14px; min-height: 50px; }
+.pet-action-button.wide svg { width: 18px; height: 18px; flex: none; }
+.pet-action-button.wide:disabled svg { display: none; }
 .pet-action-feedback { margin: 10px 0 0; min-height: 1.3em; color: var(--app-accent); font-size: .86rem; font-weight: 700; }
 .pet-share-fallback {
   width: 100%;
@@ -216,7 +221,7 @@
   padding: 6px 0 11px;
   font-variant-numeric: tabular-nums;
 }
-.pet-apply-progress progress { flex: 1; min-width: 50px; height: 8px; accent-color: #d66a24; }
+.pet-apply-progress .wfh-progress-track { flex: 1; min-width: 50px; }
 .pet-apply-check {
   display: flex;
   gap: 11px;
@@ -231,8 +236,56 @@
   font-size: .9rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 160ms ease, border-color 160ms ease;
+  transition: background-color var(--motion-ui) ease, border-color var(--motion-ui) ease;
 }
 .pet-apply-check:hover { background: #fff8ed; }
-.pet-apply-check input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: #b8521b; }
+.pet-apply-mark { display: grid; flex: none; width: 20px; height: 20px; }
+.pet-apply-mark input, .pet-apply-mark svg { grid-area: 1/1; width: 100%; height: 100%; margin: 0; }
+.pet-apply-mark input {
+  appearance: none;
+  cursor: pointer;
+  border-radius: 6px;
+  border: 1.5px solid #a58069;
+  background: #fff;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+.pet-apply-mark input:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 3px; }
+.pet-apply-mark input:checked { background: #b8521b; border-color: #b8521b; }
+.pet-apply-mark svg {
+  pointer-events: none;
+  position: relative;
+  fill: none;
+  stroke: white;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset var(--motion-fast) ease;
+}
+.pet-apply-mark input:checked + svg {
+  stroke-dashoffset: 0;
+  transition-duration: var(--motion-ui);
+}
 .pet-apply-check:has(input:checked) { border-color: #d66a24; background: #ffebd6; color: #5c2d12; }
+
+@media (forced-colors: active) {
+  .pet-apply-mark input { appearance: auto; }
+  .pet-apply-mark svg { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pet-action-button.wide:enabled svg { animation: pet-ready-paw var(--motion-spring) var(--motion-ease); }
+  .pet-action-feedback:not(:empty) { animation: pet-feedback var(--motion-ui) var(--motion-ease); }
+}
+@keyframes pet-ready-paw {
+  0% { opacity: 0; transform: scale(.65); }
+  42% { transform: translateY(-5px) rotate(-12deg) scale(1.1); }
+  77% { transform: translateY(1px) rotate(5deg); }
+}
+@keyframes pet-feedback {
+  from { opacity: 0; transform: translateY(4px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pet-action-sheet *, .pet-action-sheet .wfh-progress-track::after { transition: none; }
+  .pet-action-button:active:enabled, .pet-action-dismiss:active { transform: none; }
+}

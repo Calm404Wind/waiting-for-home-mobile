@@ -1,4 +1,4 @@
-@import url("./map.css?v=41.0&rev=4");
+@import url("./map.css?v=43.0&rev=1");
 .mobile-insights{--mi-paper:#fffdf8;--mi-ink:#422b21;--mi-muted:#6c5245;--mi-border:#ecd8c2;--mi-accent:#a04423;--mi-orange:var(--app-orange);--mi-warm:#fce8d6;--mi-green:var(--app-green,#1f6a52);color:var(--mi-ink);display:grid;gap:.78rem;min-width:0}
 .mobile-insights *{box-sizing:border-box}:where(.mobile-insights :is(button,select)){font:inherit;color:inherit}.mobile-insights :is(button,select,a,[tabindex]):focus-visible{outline:2px solid var(--mi-accent);outline-offset:3px}
 .mi-header h2,.mi-panel h3,.mi-centre-card h4,.mi-samples h4{margin:0;line-height:1.22;font-family:var(--app-display, 'Noto Sans TC', 'PingFang HK', sans-serif)}
@@ -363,3 +363,105 @@
 .mi-skel-panel{border-radius:1.1rem;background:var(--app-shimmer-bg);background-size:220% 100%;animation:wfh-shimmer 1.5s ease-in-out infinite;border:1px solid rgba(224,126,56,.14)}
 .mi-skel-panel{height:290px}
 @media(prefers-reduced-motion:reduce){.mi-flow .mi-flow-ribbon,.mi-pin-core,.mi-pin-tag,.mi-case-entry,.mi-primary-cta{transition:none}.mi-skel-panel{animation:none!important;background:var(--app-shimmer-static)}}
+
+/* The indicator follows the tabs without changing their hit areas. */
+.mi-tabs { position:relative; }
+.mi-tabs::after {
+  content:"";
+  position:absolute;
+  inset:auto auto -1px 0;
+  width:20%;
+  height:3px;
+  border-radius:99px;
+  background:var(--app-cta-end);
+  transform:translateX(var(--mi-position,0%));
+  pointer-events:none;
+}
+.mi-tabs .mi-tab[aria-selected=true] { border-bottom-color:transparent; }
+.mi-centre-card :is(.mi-primary-cta, .mi-centre-sublist) { scroll-margin-bottom:.75rem; }
+.mi-trend { position:relative; }
+.mi-trend-tip {
+  position:absolute;
+  top:2px;
+  padding:.32rem .5rem;
+  border-radius:.6rem;
+  color:#fffaf2;
+  background:rgba(56,37,25,.94);
+  white-space:nowrap;
+  font-size:.74rem;
+  font-weight:650;
+  font-variant-numeric:tabular-nums;
+  pointer-events:none;
+}
+.mi-trend-tip.is-low { top:60%; }
+/* Missing months have a shorter report. Keep the plot stationary while scrubbing. */
+.mi-trend-highlight { min-height:5.5rem; font-variant-numeric:tabular-nums; }
+@media(max-width:350px) { .mi-trend-highlight { min-height:6.9rem; } }
+.mi-dot-pulse { opacity:0; stroke:#d05032; stroke-width:1.35; }
+.mi-scatter-dot.is-selected .mi-dot-core { transform:scale(1.15); }
+.mi-point-focused .mi-scatter-dot:not(.is-selected,:focus-visible,:hover) { opacity:.62; }
+.mi-flow-node.is-muted:not(:focus-visible) { opacity:.65; }
+.mi-age-list:has([aria-pressed=true]) .mi-age[aria-pressed=false] .mi-age-track { opacity:.6; }
+
+@media (prefers-reduced-motion:no-preference) {
+  .mi-tabs::after { transition:transform var(--motion-ui,180ms) var(--motion-ease,ease-out); }
+  .mi-tab svg, .mi-region, .mi-age-track, .mi-scatter-dot, .mi-wait-pet-card, .mi-flow-chip, .mi-flow-node, .mi-flow-node text {
+    transition-property:transform,opacity,fill,stroke,border-color,background-color,color;
+    transition-duration:var(--motion-ui,180ms);
+    transition-timing-function:var(--motion-ease,ease-out);
+  }
+  .mi-tab[aria-selected=true] svg { transform:scale(1.09); }
+  .mi-pane-map:not([hidden]), .mi-pane-chart > .mi-panel, .mi-chart-dialog[open] {
+    animation:miReveal var(--motion-ui,180ms) ease-out;
+  }
+  .mi-profile, .mi-wait-individual > article, .mi-changed {
+    animation:miArrive var(--motion-ui,180ms) var(--motion-ease,ease-out) var(--mi-lag,0ms) backwards;
+  }
+  .mi-story-sheet[open]::backdrop { animation:miReveal var(--motion-ui,180ms) ease-out; }
+
+  /* Animate only the positioned fill so the paw keeps its proportions
+     and the buttons and total figures remain stable. */
+  .mi-age-track i { position:absolute; top:0; left:0; }
+  .mi-intro .mi-age-track i {
+    animation:miGrow var(--motion-data,550ms) var(--motion-ease,ease-out) var(--mi-lag,0ms) backwards;
+  }
+  .mi-age-track i.mi-age-change { animation:miGrow 300ms var(--motion-ease,ease-out); }
+
+  /* Opacity on the translated SVG groups preserves the Voronoi hit paths. */
+  .mi-intro :is(.mi-scatter-x-axis,.mi-scatter-y-axis,.mi-scatter-grid,.mi-scatter-axis) {
+    animation:miReveal 170ms ease-out backwards;
+  }
+  .mi-intro .mi-scatter-dot { animation:miReveal 210ms ease-out 95ms backwards; }
+  .mi-intro .mi-scatter-median {
+    transform-origin:left center;
+    animation:miMedian 250ms ease-out 200ms backwards;
+  }
+  .mi-intro .mi-scatter-dot.is-outlier { animation-delay:345ms; }
+  .mi-intro .is-outlier .mi-dot-core { animation:miSpot 260ms var(--motion-pop,ease-out) 345ms backwards; }
+  .mi-intro .mi-wait-showcase { animation:miArrive 215ms var(--motion-ease,ease-out) 465ms backwards; }
+
+  /* Reveal the lines from left to right, keeping gaps in the source series. */
+  .mi-intro .mi-trend-lines, .mi-intro .mi-flow-paths {
+    transform-box:view-box;
+    animation:miDraw 525ms linear backwards;
+  }
+  .mi-intro .mi-trend-point { animation:miReveal 120ms ease-out var(--mi-lag) backwards; }
+  .mi-intro .mi-active-line, .mi-intro .mi-trend-marker { animation:miReveal 150ms ease-out 510ms backwards; }
+  .mi-trend:not(.is-scrubbing) .mi-active-line { transition:transform var(--motion-ui,180ms) var(--motion-ease,ease-out); }
+  .mi-intro .mi-flow-paths { animation-delay:80ms; }
+  .mi-intro .mi-flow-node { animation:miReveal 145ms ease-out backwards; }
+  .mi-intro .mi-flow-node[data-stage="1"] { animation-delay:265ms; }
+  .mi-intro .mi-flow-node[data-stage="2"] { animation-delay:520ms; }
+}
+@keyframes miReveal { from { opacity:0; } }
+@keyframes miArrive { from { opacity:0; transform:translateY(6px); } }
+@keyframes miGrow { from { width:var(--mi-from,0%); } }
+@keyframes miMedian { from { transform:scaleX(0); } }
+@keyframes miSpot { from { transform:scale(.6); } }
+@keyframes miDraw { from { clip-path:inset(0 100% 0 0); } to { clip-path:inset(0); } }
+@media (prefers-reduced-motion:reduce) {
+  .mi-story-sheet, .mobile-insights *, .mobile-insights ::before, .mobile-insights ::after {
+    animation:none!important;
+    transition:none!important;
+  }
+}

@@ -540,6 +540,16 @@ a { color: inherit; }
   display: block;
 }
 .story-photo img { width: 100%; height: 100%; object-fit: cover; object-position: center 38%; display: block; }
+.wfh-pet-symbol {
+  display: grid;
+  place-items: center;
+  color: var(--app-accent);
+  background: #ffe7ca;
+}
+.wfh-pet-symbol.is-dog { color: #205f52; background: #d9ebe1; }
+.wfh-pet-symbol svg { display: block; width: 58%; height: 58%; }
+.story-photo .wfh-pet-symbol { height: 100%; }
+.story-photo img:not([hidden]) + .wfh-pet-symbol { display: none; }
 .story-copy { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .story-copy small { font-size: .74rem; font-weight: 700; color: var(--app-accent); }
 .story-copy strong { font: 900 .98rem/1.32 var(--app-display); }

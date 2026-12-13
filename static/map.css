@@ -42,3 +42,31 @@
   text-shadow: 0 0 3px white, 1px 0 1px white, -1px 0 1px white, 0 1px 1px white, 0 -1px 1px white;
   pointer-events: none;
 }
+
+/* Animate the contents of a marker only. Leaflet owns the outer transform
+   and the application uses the outer 44px rectangle for nearest-pin taps. */
+@media (prefers-reduced-motion:no-preference) {
+  .mi-map-stage > .mi-street-canvas, .mi-map-stage > .mi-atlas-canvas {
+    animation:miMapReveal var(--motion-page,250ms) ease-out;
+  }
+  .mi-pin-core, .mi-atlas .mi-marker-bubble {
+    animation:miMapPinIn 300ms var(--motion-pop,ease-out) 50ms backwards;
+  }
+  .mi-pin[aria-pressed=true] .mi-pin-core::before {
+    content:"";
+    position:absolute;
+    inset:-3px;
+    border:2px solid #bd602c;
+    border-radius:inherit;
+    opacity:0;
+    pointer-events:none;
+    animation:miMapRing 440ms ease-out;
+  }
+  .mi-atlas .mi-marker-bubble {
+    transition:fill var(--motion-ui,180ms),transform var(--motion-ui,180ms);
+  }
+  .mi-atlas .mi-marker[aria-pressed=true] .mi-marker-bubble { transform:scale(1.12); }
+}
+@keyframes miMapReveal { from { opacity:0; } }
+@keyframes miMapPinIn { from { transform:scale(.7); opacity:0; } }
+@keyframes miMapRing { from { opacity:.8; transform:scale(.88); } to { opacity:0; transform:scale(1.67); } }

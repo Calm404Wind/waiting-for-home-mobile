@@ -1,8 +1,8 @@
-import { ICONS } from './icons.js?v=41.0&rev=4';
+import { ICONS } from './icons.js?v=43.0&rev=1';
 
-export const ASSET_VERSION = '41.0';
-// Distinguish the redesigned map from the earlier immutable v41.0 preview assets.
-export const ASSET_QUERY = `v=${ASSET_VERSION}&rev=4`;
+export const ASSET_VERSION = '43.0';
+// Keep the immutable asset query in sync with the service worker shell.
+export const ASSET_QUERY = `v=${ASSET_VERSION}&rev=1`;
 
 export const SWIPE_PAGE_SIZE = 14;
 export const SWIPE_VIEW_MODE_KEY = 'waitingForHomeDiscoverView';
@@ -31,6 +31,14 @@ export function el(tag, className = '', text) {
   if (className) node.className = className;
   if (text !== undefined && text !== null) node.textContent = text;
   return node;
+}
+
+// A missing local image says nothing about what the shelter has published.
+export function petSymbol(species) {
+  const kind = species === 'cat' || species === 'dog' ? species : 'paw';
+  const symbol = el('span', 'wfh-pet-symbol is-' + kind);
+  symbol.innerHTML = ICONS[kind];
+  return symbol;
 }
 
 const loaderAnimals = {

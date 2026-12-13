@@ -1,6 +1,6 @@
-import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=41.0&rev=4';
-import { ICONS } from './icons.js?v=41.0&rev=4';
-import { elapsedLabel } from './wait-labels.js?v=41.0&rev=4';
+import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, petSymbol, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=43.0&rev=1';
+import { ICONS } from './icons.js?v=43.0&rev=1';
+import { elapsedLabel } from './wait-labels.js?v=43.0&rev=1';
 
 const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗']];
 const STORY_AFTER_PETS = 8;
@@ -12,8 +12,9 @@ function button(label, className, onClick) {
   return makeButton(className, label, onClick);
 }
 
-export function mountSwipe(root, { api, getOverview, getFocusedListing, openProfile, prefetchAnimal, isSaved, toggleSaved, onGuide, onShare, initialRoute = {}, initialPage = null }) {
+export function mountSwipe(root, { api, getOverview, getFocusedListing, openProfile, prefetchAnimal, isSaved, hasUser, toggleSaved, onGuide, onShare, initialRoute = {}, initialPage = null }) {
   const scope = el('section', 'swipe-screen');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   scope.setAttribute('aria-label', '滑動探索領養');
   ensureStylesheet('/static/swipe.css', 'waiting-for-home-swipe-css').catch(() => {});
 
@@ -58,7 +59,10 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
   const undoText = el('span', 'swipe-undo-text', '');
   const undoBtn = iconPill(ICONS.undo, '復原', 'swipe-undo-btn', () => undoSkip());
   undoToast.append(undoText, undoBtn);
-  areaWrap.append(area, undoToast);
+  const saveIssue = el('div', 'swipe-save-issue');
+  saveIssue.setAttribute('role', 'alert');
+  saveIssue.hidden = true;
+  areaWrap.append(area, undoToast, saveIssue);
 
   const actionDock = el('div', 'swipe-action-dock');
   actionDock.setAttribute('role', 'group');
@@ -127,7 +131,10 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
   let storyReturnHash = '';
   let pinnedFocusId = '', originContext = null, animateFocusArrival = false;
   let items = [], skippedStack = [], busy = false, disposed = false, requestId = 0, error = null;
-  let animating = false, saving = null, searchTimer, timer, undoTimer, undoFade;
+  let animating = false, saving = null, searchTimer, undoTimer, undoFade;
+  let exitAnimation = null, cancelDrag = null, coverLoaderTimer, filterArrival = false;
+  const failedSaves = new Map(), pendingSaves = new Set();
+  let saveQueue = Promise.resolve(), latestSave = null;
   let gridContainer = null, gridFooter = null, gridRenderedCount = 0, gridRequestId = -1, moreObserver = null;
   const covers = new Map();
   let backgroundPage = 0;
@@ -147,6 +154,7 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
 
   function forgetCover(url, entry) {
     covers.delete(url);
+    clearTimeout(entry.timeout);
     entry.image.onload = entry.image.onerror = null;
     if (entry.state === 'loading') entry.image.removeAttribute('src');
     entry.image.remove();
@@ -175,7 +183,9 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     covers.set(url, entry);
     function settle(state) {
       if (covers.get(url) !== entry || entry.state !== 'loading') return;
+      clearTimeout(entry.timeout);
       entry.state = state;
+      if (state === 'error') image.removeAttribute('src');
       // The first image may already have finished before this view was mounted.
       if (state === 'ready' && !reuse) coverMs = recent(coverMs, performance.now() - startedAt);
       updateCovers();
@@ -185,11 +195,76 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
       else settle('ready');
     };
     image.onerror = () => settle('error');
+    entry.timeout = setTimeout(() => settle('error'), 15000);
     if (!reuse) image.src = url;
     else if (image.complete) queueMicrotask(() => {
       if (covers.get(url) === entry) image.naturalWidth ? image.onload() : image.onerror();
     });
     return entry;
+  }
+
+  // Reuse the exact decoded image when a lower card becomes the front card.
+  // Underlays never issue their own requests or claim duplicate photo URLs.
+  function syncLayers(card, current) {
+    const deck = card.parentNode;
+    const used = new Set([current]);
+    const storyDepth = storyInterstitialShown ? Infinity : STORY_AFTER_PETS - swipedPetsCount;
+    for (const depth of [1, 2]) {
+      const item = items[nextIndex + depth - (depth > storyDepth ? 1 : 0)];
+      if (!item) break;
+      let layer = deck.querySelector('.swipe-stack[data-depth="' + depth + '"]');
+      const previewId = depth === storyDepth ? 'story' : item.id;
+      if (!layer || layer.dataset.previewId !== previewId) {
+        layer?.remove();
+        layer = el('div', 'swipe-stack');
+        layer.dataset.depth = depth;
+        layer.dataset.previewId = previewId;
+        layer.setAttribute('aria-hidden', 'true');
+        layer.inert = true;
+        deck.append(layer);
+        if (depth === storyDepth) {
+          layer.classList.add('swipe-story-preview');
+          layer.innerHTML = ICONS.paw;
+          layer.append(el('span', '', '數據背後的故事'));
+          continue;
+        }
+        const box = el('div', 'swipe-next-photo');
+        const preview = embeddedCover(item);
+        if (preview) {
+          const image = el('img', 'swipe-inline-preview');
+          image.alt = '';
+          image.src = preview;
+          box.append(image);
+        }
+        box.append(previewPhotoUrl(item.photo_url, 'swipe') ? el('div', 'photo-scrim') : textCover(item));
+        layer.append(box, cardDetails(item));
+      }
+      if (depth === storyDepth) continue;
+      const url = previewPhotoUrl(item.photo_url, 'swipe');
+      const entry = covers.get(url);
+      if (entry?.state !== 'ready' || used.has(url)) continue;
+      used.add(url);
+      const photo = layer.firstElementChild;
+      if (entry.image.parentNode !== photo) {
+        entry.image.alt = '';
+        photo.insertBefore(entry.image, photo.lastElementChild);
+      }
+    }
+  }
+
+  function syncPhotoState(cover, entry, item) {
+    if (cover.dataset.state === entry.state) return;
+    cover.dataset.state = entry.state;
+    clearTimeout(coverLoaderTimer);
+    cover.querySelector('.wfh-pet-loader')?.remove();
+    cover.classList.toggle('swipe-image-ready', entry.state === 'ready');
+    if (entry.state === 'loading') {
+      coverLoaderTimer = setTimeout(() => {
+        if (deckIsVisible() && area.contains(cover) && entry.state === 'loading') {
+          cover.append(createPetLoader(item.species, '相片載入中…'));
+        }
+      }, 500);
+    }
   }
 
   function updateCovers() {
@@ -205,7 +280,15 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     const needed = Math.max(measuredLead || maxAhead, missedInARow);
     const target = Math.min(maxAhead, needed + 1);
     const previous = items.slice(Math.max(0, nextIndex - 2), nextIndex).map(row => previewPhotoUrl(row.photo_url, 'swipe'));
-    if (!visible || !item) shownId = '';
+    if (!visible || !item) {
+      shownId = '';
+      clearTimeout(coverLoaderTimer);
+      const loading = area.querySelector('.swipe-cover[data-state="loading"]');
+      if (loading) {
+        delete loading.dataset.state;
+        loading.querySelector('.wfh-pet-loader')?.remove();
+      }
+    }
     if (!visible && initialCoverPage?.coverImage) releaseInitialCover();
     for (const [url, entry] of covers) {
       const inWindow = url === current || upcoming.includes(url) || (entry.state === 'ready' && previous.includes(url));
@@ -214,6 +297,7 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     if (!visible || !item) return;
     const card = area.querySelector('.swipe-card');
     if (card?.dataset.listingId !== item.id) return;
+    syncLayers(card, current);
     if (shownId !== item.id) {
       shownId = item.id;
       shownAt = performance.now();
@@ -238,14 +322,14 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
         entry.image.alt = `${item.name} 的待領養相片`;
         photoBox.insertBefore(entry.image, cover);
       }
-      cover.classList.toggle('swipe-image-ready', entry.state === 'ready');
+      syncPhotoState(cover, entry, item);
       if (entry.state === 'error' && !photoBox.querySelector('.swipe-photo-retry')) {
         const failure = el('span', 'swipe-cover-label', '相片暫時未能載入');
-        cover.querySelector('.wfh-pet-loader')?.replaceWith(failure);
+        cover.append(failure);
         const retry = button('重試相片', 'swipe-photo-retry', () => {
           forgetCover(current, entry);
           retry.remove();
-          failure.replaceWith(createPetLoader(item.species, '相片載入中…'));
+          failure.remove();
           updateCovers();
         });
         photoBox.append(retry);
@@ -272,7 +356,17 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
       }
     }
   }
-  document.addEventListener('visibilitychange', updateCovers);
+  function setActive() {
+    if (!deckIsVisible()) {
+      cancelDrag?.();
+      hideUndoToast();
+      clearPaws();
+      if (document.hidden || root.closest('[hidden]')) latestSave = null;
+      exitAnimation?.finish();
+    }
+    updateCovers();
+  }
+  document.addEventListener('visibilitychange', setActive);
   navigator.connection?.addEventListener?.('change', updateCovers);
 
   function disconnectObserver() {
@@ -283,6 +377,8 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
   }
 
   function applyViewMode(nextMode) {
+    cancelMotion();
+    saving = null;
     viewMode = nextMode;
     syncModeButtons();
     if (viewMode === 'grid') {
@@ -315,10 +411,11 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
 
   function showUndoToast(item) {
     hideUndoToast();
+    if (!deckIsVisible() || !saveIssue.hidden) return;
     undoText.textContent = `已略過 ${item.name}`;
     undoBtn.setAttribute('aria-label', `復原已略過的 ${item.name}`);
     undoToast.hidden = false;
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!reduced.matches) {
       undoFade = undoToast.animate?.([{ opacity: 1 }, { opacity: 0 }], {
         delay: UNDO_HOLD_MS, duration: UNDO_FADE_MS, easing: 'linear', fill: 'forwards',
       });
@@ -330,12 +427,18 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     if (animating || saving || showingStoryInterstitial || !skippedStack.length) return;
     const refocus = document.activeElement === undoBtn;
     const last = skippedStack.pop();
+    latestSave = null;
     hideUndoToast();
     shownId = '';
     nextIndex = last.index;
     swipedPetsCount = Math.max(0, swipedPetsCount - 1);
     announced.textContent = `已復原 ${last.item.name}`;
     render();
+    const deck = area.querySelector('.swipe-stage');
+    if (deck && !reduced.matches) {
+      deck.dataset.undo = 'true';
+      deck.querySelector('.swipe-card').dataset.arrival = 'undo';
+    }
     if (refocus) area.querySelector('.swipe-hit')?.focus({ preventScroll: true });
   }
 
@@ -406,6 +509,10 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
   }
 
   function start(transition = false, focusRoute = null) {
+    cancelMotion();
+    failedSaves.clear();
+    refreshSaveIssue();
+    filterArrival = transition;
     pinnedFocusId = focusRoute?.focusId || '';
     animateFocusArrival = Boolean(pinnedFocusId);
     originContext = null;
@@ -425,21 +532,8 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     dwellMs = 0;
     missedInARow = 0;
     for (const [url, entry] of covers) forgetCover(url, entry);
-    const active = requestId;
-    const current = area.querySelector('.swipe-card');
-    clearTimeout(timer);
     saving = null;
-    animating = false;
     busy = false;
-    if (transition && current && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      animating = true;
-      current.style.transform = '';
-      current.dataset.exit = 'filter';
-      timer = setTimeout(() => {
-        if (!disposed && active === requestId) reset();
-      }, 210);
-      return;
-    }
     reset();
   }
 
@@ -536,8 +630,7 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
         if (same) {
           keepCard = viewMode === 'deck' && area.querySelector('.swipe-card')?.dataset.listingId === data.items[nextIndex]?.id && !!data.items[nextIndex];
         } else {
-          clearTimeout(timer);
-          animating = false;
+          cancelMotion();
           saving = null;
           nextIndex = 0;
           skippedStack = [];
@@ -566,65 +659,108 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     }
   }
 
+  function clearPaws() {
+    saveButton.querySelector('.swipe-paw-trail')?.remove();
+  }
+
   function showSavePaws() {
+    if (reduced.matches || !deckIsVisible() || actionDock.hidden) return;
+    clearPaws();
     const burst = el('span', 'swipe-paw-trail');
     burst.setAttribute('aria-hidden', 'true');
-    for (const angle of [-65, -39, -13, 13, 39, 65]) {
+    for (const angle of [-60, -30, 0, 30, 60]) {
       const paw = el('span', 'swipe-paw-burst');
       paw.style.setProperty('--paw-angle', angle + 'deg');
       paw.innerHTML = ICONS.paw;
       burst.append(paw);
     }
     saveButton.append(burst);
-    // A hidden dock can cancel CSS animation events when the final card leaves.
-    setTimeout(() => burst.remove(), 550);
+    burst.addEventListener('animationend', () => burst.remove(), { once: true });
+    burst.addEventListener('animationcancel', () => burst.remove(), { once: true });
   }
 
-  function depart(direction, item, card) {
-    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function depart(direction, item, card, velocity = 0) {
     const departedIndex = nextIndex;
     if (shownId === item.id && deckIsVisible()) {
       dwellMs = recent(dwellMs, performance.now() - shownAt);
       const cover = covers.get(previewPhotoUrl(item.photo_url, 'swipe'));
       missedInARow = cover?.state === 'loading' ? missedInARow + 1 : 0;
     }
-    announced.textContent = direction === 'right' ? `已收藏 ${item.name}` : `已略過 ${item.name}`;
-    if (direction === 'left') {
-      skippedStack.push({ index: departedIndex, item });
-    } else {
-      hideUndoToast();
-      if (!reducedMotion && deckIsVisible()) showSavePaws();
-    }
+    hideUndoToast();
     animateExit(card, direction, () => {
+      if (direction === 'left') {
+        announced.textContent = `已略過 ${item.name}`;
+        skippedStack.push({ index: departedIndex, item });
+      }
       nextIndex += 1;
       swipedPetsCount += 1;
       if (viewMode === 'deck' && swipedPetsCount === STORY_AFTER_PETS && !storyInterstitialShown && nextIndex < total) {
         showingStoryInterstitial = true;
-        hideUndoToast();
       }
       if (nextIndex === items.length && nextIndex < total && !busy) load();
       else render();
-      if (direction === 'left' && viewMode === 'deck' && !showingStoryInterstitial) showUndoToast(item);
-    });
+      if (direction === 'left' && !showingStoryInterstitial) showUndoToast(item);
+    }, velocity);
   }
 
-  function animateExit(card, direction, finish) {
+  function cancelMotion() {
+    cancelDrag?.();
+    latestSave = null;
+    clearTimeout(coverLoaderTimer);
+    clearPaws();
+    const previous = exitAnimation;
+    exitAnimation = null;
+    previous?.cancel();
+    animating = false;
+    resetDock();
+  }
+
+  function resetDock() {
+    delete actionDock.dataset.pull;
+    actionDock.style.removeProperty('--pull');
+  }
+
+  // Use the actual completion of the exit, including interruptions. The deck
+  // promotes the next two cards on the same curve as the departing card.
+  function animateExit(card, direction, finish, velocity = 0) {
+    const sign = direction === 'right' ? 1 : -1;
+    const duration = Math.round(Math.max(150, 240 - Math.abs(velocity) * 45));
+    const easing = 'cubic-bezier(.22,.68,.27,1)';
+    const deck = card.closest('.swipe-stage');
+    resetDock();
+    if (reduced.matches || !card.animate || !deckIsVisible()) {
+      finish();
+      return;
+    }
     animating = true;
     card.dataset.exit = direction;
-    card.style.transform = `translateX(${direction === 'right' ? '110%' : '-110%'}) rotate(${direction === 'right' ? 14 : -14}deg)`;
-    const active = requestId;
-    timer = setTimeout(() => {
-      if (disposed || active !== requestId) return;
+    if (deck) {
+      deck.dataset.promoting = 'true';
+      deck.style.setProperty('--exit-ms', duration + 'ms');
+      deck.style.setProperty('--exit-ease', easing);
+      deck.style.setProperty('--deck-pull', 1);
+    }
+    const motion = card.animate([
+      { transform: getComputedStyle(card).transform, opacity: 1 },
+      { transform: `translateX(${sign * 116}%) rotate(${sign * 14}deg)`, opacity: 0.12 },
+    ], { duration, easing, fill: 'forwards' });
+    exitAnimation = motion;
+    const complete = () => {
+      if (disposed || motion !== exitAnimation) return;
+      exitAnimation = null;
       animating = false;
       finish();
-    }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220);
+    };
+    motion.onfinish = motion.oncancel = complete;
   }
 
   function returnCard(card) {
+    resetDock();
+    card.parentElement?.style.removeProperty('--deck-pull');
     card.dataset.returning = 'true';
     card.style.transform = '';
-    const r = card.querySelector('.swipe-reaction');
-    if (r) r.style.opacity = '0';
+    const reaction = card.querySelector('.swipe-reaction');
+    if (reaction) reaction.style.opacity = '0';
   }
 
   function syncSavedBadge(item, card) {
@@ -634,36 +770,79 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     if (badge) badge.hidden = !saved;
   }
 
-  async function changeSaved(item, card) {
-    if (animating || saving) return;
-    const active = { request: requestId, index: nextIndex };
-    saving = active;
-    returnCard(card);
-    let result = null;
-    try {
-      result = await toggleSaved(item);
-    } catch {
-      if (saving === active) announced.textContent = '暫時未能更新收藏。';
-    } finally {
-      if (saving === active) saving = null;
-    }
-    if (disposed || viewMode !== 'deck' || active.request !== requestId || active.index !== nextIndex || item.id !== items[nextIndex]?.id) return;
-    if (result === true) depart('right', item, card);
-    else {
-      if (result === false) announced.textContent = `已取消收藏 ${item.name}`;
-      syncSavedBadge(item, card);
-    }
+  function refreshSaveIssue() {
+    const failed = failedSaves.values().next().value;
+    saveIssue.hidden = !failed || viewMode !== 'deck' || showingStoryInterstitial;
+    saveIssue.replaceChildren();
+    if (saveIssue.hidden) return;
+    hideUndoToast();
+    const retry = button('重試', 'swipe-undo-btn', () => {
+      failedSaves.delete(failed.id);
+      refreshSaveIssue();
+      saveForDeck(failed);
+    });
+    const dismiss = iconPill(ICONS.close, '', 'swipe-dismiss-save', () => {
+      failedSaves.delete(failed.id);
+      refreshSaveIssue();
+    });
+    dismiss.setAttribute('aria-label', '關閉收藏提示');
+    saveIssue.append(el('span', 'swipe-undo-text', `未能收藏 ${failed.name}`), retry, dismiss);
   }
 
-  function move(direction, card) {
+  // Server replies contain the entire favourites list. Serialize writes so a
+  // slow response cannot silently overwrite a more recent right swipe.
+  function saveForDeck(item, guestCard = null) {
+    if (pendingSaves.has(item.id)) return;
+    const active = { request: requestId };
+    latestSave = active;
+    if (guestCard) saving = active;
+    pendingSaves.add(item.id);
+    actionDock.setAttribute('aria-busy', 'true');
+    saveQueue = saveQueue.then(async () => {
+      if (disposed) return;
+      let saved = false;
+      try {
+        saved = isSaved(item.id) || (await toggleSaved(item, { saveOnly: true })) === true;
+      } catch {
+        // Keep the next card available while the reader retries a failed save.
+      } finally {
+        pendingSaves.delete(item.id);
+        if (!pendingSaves.size) actionDock.removeAttribute('aria-busy');
+      }
+      const sameGuest = saving === active;
+      if (sameGuest) saving = null;
+      if (disposed || requestId !== active.request || viewMode !== 'deck') return;
+      const front = area.querySelector('.swipe-card');
+      if (saved) {
+        failedSaves.delete(item.id);
+        if (latestSave === active) showSavePaws();
+        if (guestCard && sameGuest && front === guestCard && deckIsVisible() &&
+            items[nextIndex]?.id === item.id && !showingStoryInterstitial) {
+          depart('right', item, guestCard);
+        }
+      } else if (!guestCard || hasUser?.()) {
+        failedSaves.set(item.id, item);
+      }
+      if (front?.dataset.listingId === item.id) syncSavedBadge(item, front);
+      refreshSaveIssue();
+    });
+  }
+
+  function move(direction, card, velocity = 0) {
     const item = items[nextIndex];
-    if (animating || showingStoryInterstitial || viewMode !== 'deck' || !item || !card) return;
-    if (saving) {
-      returnCard(card);
-      return;
+    if (animating || saving || showingStoryInterstitial || !item || !deckIsVisible() ||
+        card?.dataset.listingId !== item.id || !area.contains(card)) return;
+    latestSave = null;
+    if (direction === 'right' && !isSaved(item.id)) {
+      // A guest can dismiss login. Leave their card exactly where it was.
+      if (!hasUser?.()) {
+        returnCard(card);
+        saveForDeck(item, card);
+        return;
+      }
+      saveForDeck(item);
     }
-    if (direction === 'right' && !isSaved(item.id)) changeSaved(item, card);
-    else depart(direction, item, card);
+    depart(direction, item, card, velocity);
   }
 
   function cardFor(item) {
@@ -690,15 +869,8 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     const savedTag = el('span', 'pet-saved-tag');
     savedTag.innerHTML = `${ICONS.bookmark}<span>已收藏</span>`;
     photoBox.append(savedTag);
-    const cover = el('div', 'swipe-cover');
     const photo = previewPhotoUrl(item.photo_url, 'swipe');
-    if (photo) {
-      cover.append(createPetLoader(item.species, '相片載入中…'));
-    } else {
-      const pawHolder = el('span');
-      pawHolder.innerHTML = ICONS.paw;
-      cover.append(pawHolder, el('span', 'swipe-cover-label', '暫無機構相片'));
-    }
+    const cover = photo ? el('div', 'swipe-cover') : textCover(item);
     const preview = embeddedCover(item);
     if (preview) {
       const image = el('img', 'swipe-inline-preview');
@@ -710,7 +882,8 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
       cover.append(image);
     }
 
-    photoBox.append(cover, el('div', 'photo-scrim'));
+    photoBox.append(cover);
+    if (photo) photoBox.append(el('div', 'photo-scrim'));
 
     if (onShare) {
       const shareBtn = iconPill(ICONS.share, '分享', 'pet-share-btn', event => {
@@ -722,6 +895,26 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
       photoBox.append(shareBtn);
     }
 
+    const reaction = el('div', 'swipe-reaction');
+    reaction.setAttribute('aria-hidden', 'true');
+    reaction.innerHTML = ICONS.paw;
+    reaction.append(el('span'));
+    card.append(photoBox, cardDetails(item), hit, reaction);
+    syncSavedBadge(item, card);
+    deck.append(card);
+    bindDrag(card, (direction, velocity) => move(direction, card, velocity), reaction);
+    return { card, deck };
+  }
+
+  function textCover(item) {
+    const cover = el('div', 'swipe-cover swipe-text-cover');
+    cover.append(petSymbol(item.species));
+    if (item.description) cover.append(el('p', 'swipe-text-excerpt', item.description));
+    cover.append(el('span', 'swipe-cover-label', '未載入本機相片'));
+    return cover;
+  }
+
+  function cardDetails(item) {
     const details = el('div', 'pet-details');
     const titleRow = el('div', 'pet-title-row');
     const titleMain = el('div', 'pet-title-main');
@@ -754,84 +947,121 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
       details.append(el('p', 'pet-org-line', uniqueOrg.join(' · ')));
     }
 
-    if (item.description) {
+    if (item.description && previewPhotoUrl(item.photo_url, 'swipe')) {
       details.append(el('p', 'pet-excerpt', item.description));
     }
 
-    const reaction = el('div', 'swipe-reaction');
-    reaction.setAttribute('aria-hidden', 'true');
-
-    card.append(photoBox, details, hit, reaction);
-    syncSavedBadge(item, card);
-
-    const stack = el('div', 'swipe-stack');
-    stack.setAttribute('aria-hidden', 'true');
-    const following = embeddedCover(items[nextIndex + 1]);
-    if (following) {
-      const image = document.createElement('img');
-      image.alt = '';
-      image.decoding = 'async';
-      image.addEventListener('error', () => image.remove(), { once: true });
-      image.src = following;
-      stack.append(image);
-    }
-    deck.append(stack, card);
-    bindDrag(card, direction => move(direction, card), reaction);
-    return { card, deck };
+    return details;
   }
 
   function bindDrag(card, leave, reaction = null) {
-    let gesture = null;
-    let ignoredClick = false;
+    const deck = card.closest('.swipe-stage');
+    let gesture = null, ignoredClick = false, frame = 0;
     card.addEventListener('click', event => {
       if (event.detail && ignoredClick) {
         event.preventDefault();
         event.stopPropagation();
       }
     }, true);
+
+    function draw() {
+      frame = 0;
+      if (!gesture?.active) return;
+      const { x, y, threshold } = gesture;
+      const side = x < 0 ? 'left' : 'right';
+      const power = Math.min(1, Math.abs(x) / threshold);
+      const tilt = reduced.matches ? 0 : Math.max(-13, Math.min(13, x / 14));
+      card.style.transform = `translate3d(${x}px, ${reduced.matches ? 0 : y * .14}px, 0) rotate(${tilt}deg)`;
+      if (!reaction) return;
+      if (reaction.dataset.side !== side) {
+        reaction.lastElementChild.textContent = x < 0 ? '略過' : '收藏';
+        reaction.dataset.side = side;
+        actionDock.dataset.pull = side;
+      }
+      actionDock.style.setProperty('--pull', power);
+      if (!reduced.matches) deck.style.setProperty('--deck-pull', power);
+      // Counter the tilt as well as the drag so the stamp stays legible.
+      reaction.style.translate = -x * 1.18 + 'px';
+      reaction.style.opacity = String(power);
+    }
+
+    function end(event, cancelled) {
+      if (!gesture || (event && event.pointerId !== gesture.id)) return;
+      const { id, active, threshold, directionTime, directionX } = gesture;
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      if (active && !cancelled) draw();
+      const dx = cancelled ? 0 : event.clientX - gesture.startX;
+      const elapsed = cancelled ? 0 : event.timeStamp - directionTime;
+      const velocity = elapsed > 0 ? (event.clientX - directionX) / elapsed : 0;
+      const fling = Math.abs(dx) >= 30 && velocity * Math.sign(dx) >= .55;
+      const commit = active && !cancelled && (fling || Math.abs(dx) >= threshold);
+      gesture = null;
+      cancelDrag = null;
+      delete card.dataset.dragging;
+      if (deck) delete deck.dataset.dragging;
+      if (card.hasPointerCapture(id)) card.releasePointerCapture(id);
+      if (commit) leave(dx < 0 ? 'left' : 'right', velocity);
+      else if (active) returnCard(card);
+    }
+
     card.addEventListener('pointerdown', event => {
       if (event.button !== 0 || !event.isPrimary || animating || saving) return;
       ignoredClick = false;
       if (event.target.closest('a, button:not(.swipe-hit)')) return;
-      card.dataset.returning = 'false';
-      gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, active: false };
+      if (cancelDrag) cancelDrag();
+      gesture = {
+        id: event.pointerId, startX: event.clientX, startY: event.clientY, active: false,
+        directionX: event.clientX, directionTime: event.timeStamp,
+        lastX: event.clientX, lastTime: event.timeStamp,
+        threshold: Math.min(92, card.clientWidth / 4),
+      };
+      cancelDrag = () => end(null, true);
     });
     card.addEventListener('pointermove', event => {
       if (!gesture || event.pointerId !== gesture.id) return;
-      const x = event.clientX - gesture.x;
-      const y = event.clientY - gesture.y;
+      const x = event.clientX - gesture.startX;
+      const y = event.clientY - gesture.startY;
       if (!gesture.active && (Math.abs(x) < 11 || Math.abs(y) > Math.abs(x))) return;
       if (!gesture.active) {
         gesture.active = true;
         ignoredClick = true;
+        delete card.dataset.arrival;
+        delete card.dataset.returning;
         card.dataset.dragging = 'true';
+        if (deck) {
+          delete deck.dataset.undo;
+          deck.dataset.dragging = 'true';
+        }
+        if (reaction) delete reaction.dataset.side;
         card.setPointerCapture(event.pointerId);
       }
-      card.style.transform = `translate(${x}px, ${y * 0.16}px) rotate(${Math.max(-16, Math.min(16, x / 13))}deg)`;
-      if (reaction) {
-        reaction.textContent = x < 0 ? '略過' : '收藏';
-        reaction.dataset.side = x < 0 ? 'left' : 'right';
-        reaction.style.opacity = String(Math.min(1, Math.abs(x) / 94));
+      // Velocity samples span a short, recent segment so pausing cancels a flick.
+      if (event.timeStamp - gesture.directionTime > 80) {
+        gesture.directionX = gesture.lastX;
+        gesture.directionTime = gesture.lastTime;
       }
+      gesture.lastX = event.clientX;
+      gesture.lastTime = event.timeStamp;
+      gesture.x = x;
+      gesture.y = y;
+      if (!frame) frame = requestAnimationFrame(draw);
     });
     // A browser fling after a handled horizontal drag can consume the user's next tap.
     card.addEventListener('touchmove', event => {
       if (gesture?.active && event.cancelable) event.preventDefault();
     }, { passive: false });
-    const end = (event, cancelled) => {
-      if (!gesture || event.pointerId !== gesture.id) return;
-      const x = event.clientX - gesture.x;
-      const ready = gesture.active && !cancelled && Math.abs(x) >= Math.min(92, card.clientWidth / 4);
-      gesture = null;
-      card.dataset.dragging = 'false';
-      if (card.hasPointerCapture(event.pointerId)) card.releasePointerCapture(event.pointerId);
-      if (ready) leave(x < 0 ? 'left' : 'right');
-      else returnCard(card);
-    };
     card.addEventListener('pointerup', event => end(event, false));
     card.addEventListener('pointercancel', event => end(event, true));
-    card.addEventListener('pointerleave', () => {
-      if (gesture && !gesture.active) gesture = null;
+    card.addEventListener('lostpointercapture', event => {
+      // The inner hit button implicitly captures touches. Its capture loss
+      // bubbles to the card when we take over the drag, which is not a cancel.
+      if (event.target === card) end(event, true);
+    });
+    card.addEventListener('pointerleave', event => {
+      if (gesture && !gesture.active) end(event, true);
     });
   }
 
@@ -924,8 +1154,8 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     openBtn.addEventListener('pointerenter', () => prefetchAnimal?.(item.id), { once: true });
 
     const photoBox = el('div', 'swipe-grid-photo');
-    const fallback = el('span', 'swipe-grid-fallback');
-    fallback.innerHTML = ICONS.paw;
+    const fallback = petSymbol(item.species);
+    fallback.classList.add('swipe-grid-fallback');
     photoBox.append(fallback);
 
     const photo = previewPhotoUrl(item.photo_url, 'thumb');
@@ -935,6 +1165,10 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
       img.loading = 'lazy';
       img.decoding = 'async';
       img.referrerPolicy = 'no-referrer';
+      img.addEventListener('load', async () => {
+        try { await img.decode?.(); } catch { /* Already decoded by the browser. */ }
+        if (img.naturalWidth) img.classList.add('is-ready');
+      }, {once: true});
       img.addEventListener('error', () => img.remove(), { once: true });
       img.src = photo;
       photoBox.append(img);
@@ -987,7 +1221,7 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
   }
 
   function renderSkeleton() {
-    const skel = el('div');
+    const skel = el('div', 'swipe-skeleton');
     skel.append(createPetLoader(species));
     if (viewMode === 'grid') {
       const grid = el('div', 'swipe-grid');
@@ -1051,6 +1285,8 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
   }
 
   function render() {
+    cancelDrag?.();
+    refreshSaveIssue();
     originBar.hidden = !originContext || viewMode !== 'deck';
     if (!originBar.hidden) {
       originBack.href = originContext.returnHash;
@@ -1077,6 +1313,8 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
 
     const item = viewMode === 'deck' ? items[nextIndex] : null;
     if (showingStoryInterstitial && item) {
+      clearPaws();
+      clearTimeout(coverLoaderTimer);
       originBar.hidden = true;
       actionDock.hidden = true;
       progress.hidden = true;
@@ -1098,7 +1336,10 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
       if (arriving) {
         deck.querySelector('.swipe-card').dataset.arrival = 'focus';
         animateFocusArrival = false;
+      } else if (filterArrival) {
+        deck.querySelector('.swipe-card').dataset.arrival = 'filter';
       }
+      filterArrival = false;
       area.replaceChildren(deck);
       updateCovers();
       if (refocus || (arriving && deckIsVisible() && !root.contains(document.activeElement))) {
@@ -1143,8 +1384,12 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
   return {
     setRoute,
     setViewMode,
-    setActive: updateCovers,
+    setActive,
     refreshSaved() {
+      for (const id of failedSaves.keys()) {
+        if (isSaved(id)) failedSaves.delete(id);
+      }
+      refreshSaveIssue();
       updateCovers();
       if (viewMode === 'grid' && gridContainer) {
         for (const card of gridContainer.children) {
@@ -1160,12 +1405,12 @@ export function mountSwipe(root, { api, getOverview, getFocusedListing, openProf
     },
     destroy() {
       disposed = true;
+      cancelMotion();
       releaseInitialCover();
-      document.removeEventListener('visibilitychange', updateCovers);
+      document.removeEventListener('visibilitychange', setActive);
       navigator.connection?.removeEventListener?.('change', updateCovers);
       for (const [url, entry] of covers) forgetCover(url, entry);
       disconnectObserver();
-      clearTimeout(timer);
       clearTimeout(searchTimer);
       hideUndoToast();
     },

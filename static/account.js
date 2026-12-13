@@ -1,5 +1,6 @@
-import { el, ensureStylesheet } from './dom.js?v=41.0&rev=4';
-import { ICONS as SVGS } from './icons.js?v=41.0&rev=4';
+import { el, ensureStylesheet } from './dom.js?v=43.0&rev=1';
+import { ICONS as SVGS } from './icons.js?v=43.0&rev=1';
+import { dismissSheet, play } from './motion.js?v=43.0&rev=1';
 
 const QUESTIONS = [
   ['budget', '長期照顧預算', '', ['已有固定預算及儲備', '正在規劃開支', '尚未評估']],
@@ -66,7 +67,8 @@ async function openModal(label, build) {
       if (!active || locked) return;
       result = answer ?? null;
       active = false;
-      modal.close();
+      if (answer == null) dismissSheet(modal);
+      else modal.close();
     };
     modal.addEventListener('cancel', event => {
       event.preventDefault();
@@ -143,6 +145,10 @@ export function createAccount({ api, onChange, navigate }) {
     if (!hasQuestionnaire(result.user)) throw new Error('問卷尚未儲存，請再試一次。');
     const saved = setUser(result.user);
     quizDraft = {};
+    const score = accountView?.querySelector('.profile-stat-item:last-child strong');
+    if (score?.getClientRects().length) {
+      play(score, [{ opacity: .35, transform: 'scale(.84)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 320 });
+    }
     return saved;
   }
 
@@ -221,6 +227,7 @@ export function createAccount({ api, onChange, navigate }) {
 
       function setMode(next) {
         mode = next;
+        segment.dataset.mode = mode;
         login.setAttribute('aria-pressed', String(mode === 'login'));
         register.setAttribute('aria-pressed', String(mode === 'register'));
         submitLabel.textContent = mode === 'register' ? '建立本機帳戶' : '登入';
@@ -310,6 +317,10 @@ export function createAccount({ api, onChange, navigate }) {
         if (onboarding && result.onboarding && !hasQuestionnaire(result.user)) {
           await openQuestionnaire();
         }
+        const card = accountView?.querySelector('.user-profile-card');
+        if (card?.getClientRects().length) {
+          play(card, [{ opacity: .25, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 250 });
+        }
         return user;
       })
       .finally(() => {
@@ -366,10 +377,33 @@ export function createAccount({ api, onChange, navigate }) {
       error.setAttribute('role', 'alert');
       let busy = false;
 
-      const render = (moveFocus = false) => {
+      // Keep the progress track mounted when the question changes. A quick
+      // advance must not restart the fill animation or lose the latest answer.
+      const headRow = el('div', 'wfa-quiz-head');
+      const stepBadge = el('span', 'wfa-step-badge');
+      const label = el('span', 'wfa-progress-label');
+      headRow.append(stepBadge, label);
+      const track = el('div', 'wfh-progress-track wfa-quiz-track');
+      const progress = el('progress', 'wfa-progress');
+      progress.max = QUESTIONS.length;
+      progress.setAttribute('aria-label', '準備問卷完成進度');
+      track.append(progress);
+      const stage = el('div', 'wfa-quiz-stage');
+      let previousStep = step;
+
+      const updateProgress = () => {
         const answered = QUESTIONS.filter(([name]) => ANSWERS.includes(answers[name])).length;
+        progress.value = answered;
+        track.style.setProperty('--progress', answered / QUESTIONS.length);
+        label.textContent = step === QUESTIONS.length
+          ? `已完成 ${answered} 項準備題` : `已完成 ${answered} / ${QUESTIONS.length} 項`;
+      };
+
+      const render = (moveFocus = false) => {
         const choosingPreferences = step === QUESTIONS.length;
         const showingGuestResult = !user && step === QUESTIONS.length + 1;
+        const direction = step < previousStep ? 'back' : 'next';
+        previousStep = step;
 
         if (showingGuestResult) {
           const payload = buildPayload(answers);
@@ -384,6 +418,7 @@ export function createAccount({ api, onChange, navigate }) {
 
           const resultCard = el('div', 'wfa-result-card');
           const resultTitle = el('p', 'wfa-result-kicker', '領養準備度自評完成');
+          resultTitle.insertAdjacentHTML('afterbegin', SVGS.paw);
           resultTitle.tabIndex = -1;
           const scoreNode = el('p', 'wfa-result-score', `${score}%`);
           const summaryNode = el('p', 'wfa-result-summary', summaryText);
@@ -415,23 +450,9 @@ export function createAccount({ api, onChange, navigate }) {
           return;
         }
 
-        const headRow = el('div', 'wfa-quiz-head');
-        const stepBadge = el(
-          'span',
-          'wfa-step-badge',
-          choosingPreferences ? '偏好設定' : `0${step + 1} / 0${QUESTIONS.length}`,
-        );
-        const label = el(
-          'span',
-          'wfa-progress-label',
-          choosingPreferences ? `已完成 ${answered} 項準備題` : `已完成 ${answered} / ${QUESTIONS.length} 項`,
-        );
-        headRow.append(stepBadge, label);
-
-        const progress = el('progress', 'wfa-progress');
-        progress.max = QUESTIONS.length;
-        progress.value = answered;
-        progress.setAttribute('aria-label', '準備問卷完成進度');
+        if (stage.parentNode !== content) content.replaceChildren(headRow, track, stage);
+        stepBadge.textContent = choosingPreferences ? '偏好設定' : `0${step + 1} / 0${QUESTIONS.length}`;
+        updateProgress();
 
         const actions = el('div', 'wfa-button-grid');
         const prev = button('上一題', () => {
@@ -452,9 +473,17 @@ export function createAccount({ api, onChange, navigate }) {
         );
         actions.append(prev, next);
 
+        function showStep(title, ...fields) {
+          const page = el('div', 'wfa-quiz-step');
+          if (moveFocus) page.dataset.direction = direction;
+          title.tabIndex = -1;
+          page.append(title, ...fields);
+          stage.replaceChildren(page, error, actions);
+          if (moveFocus) title.focus();
+        }
+
         if (choosingPreferences) {
           const question = el('h2', 'wfa-title', '你想遇見怎樣的動物？');
-          question.tabIndex = -1;
           const preferences = el('div', 'wfa-preferences');
           for (const [key, title, options] of PREFERENCES) {
             const row = el('label', 'wfa-label', title);
@@ -478,14 +507,12 @@ export function createAccount({ api, onChange, navigate }) {
             'wfa-intro',
             '完成後可依所選物種前往探索，體型偏好會記在自評中。',
           );
-          content.replaceChildren(headRow, progress, question, tip, preferences, error, actions);
-          if (moveFocus) question.focus();
+          showStep(question, tip, preferences);
           return;
         }
 
         const [key, title, tip, options] = QUESTIONS[step];
         const question = el('h2', 'wfa-title', title);
-        question.tabIndex = -1;
         const choices = el('fieldset', 'wfa-choices');
         choices.setAttribute('aria-label', title);
         next.disabled = !ANSWERS.includes(answers[key]);
@@ -500,17 +527,14 @@ export function createAccount({ api, onChange, navigate }) {
           input.addEventListener('change', () => {
             answers[key] = input.value;
             quizDraft = { ...answers };
-            progress.value = QUESTIONS.filter(([name]) => ANSWERS.includes(answers[name])).length;
-            label.textContent = `已完成 ${progress.value} / ${QUESTIONS.length} 項`;
+            updateProgress();
             next.disabled = false;
             error.textContent = '';
           });
           row.append(input, el('span', '', text));
           choices.append(row);
         }
-        const nodes = tip ? [headRow, progress, question, el('p', 'wfa-intro', tip), choices, error, actions] : [headRow, progress, question, choices, error, actions];
-        content.replaceChildren(...nodes);
-        if (moveFocus) question.focus();
+        showStep(question, ...(tip ? [el('p', 'wfa-intro', tip)] : []), choices);
       };
 
       async function advance() {
@@ -556,7 +580,8 @@ export function createAccount({ api, onChange, navigate }) {
     quizRequest = modalPromise
       .finally(() => {
         quizRequest = null;
-        renderAccount();
+        // Saved results have already been rendered by setUser().
+        if (!user) renderAccount();
       })
       .then(async outcome => {
         if (!outcome?.saveAfterLogin) return outcome;

@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'waiting-for-home-mobile-';
-const APP_CACHE = `${CACHE_PREFIX}v41.0`;
-const ASSET_QUERY = 'v=41.0&rev=4';
+const APP_CACHE = `${CACHE_PREFIX}v43.0`;
+const ASSET_QUERY = 'v=43.0&rev=1';
 // Let the access gateway handle every navigation and resource on test tunnels.
 // A cached shell can hide the login page when the group session expires.
 const isTestTunnel = ['.trycloudflare.com', '.app.lhr.life', '.srv.us', '.devtunnels.ms']
@@ -11,6 +11,8 @@ const SHELL = [
   '/',
   '/manifest.webmanifest',
   '/static/app.css',
+  '/static/motion.css',
+  '/static/motion.js',
   '/static/dom.js',
   '/static/icons.js',
   '/static/mobile.js',

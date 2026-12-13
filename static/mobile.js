@@ -1,7 +1,8 @@
-import { ASSET_QUERY, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=41.0&rev=4';
-import { createAccount } from './account.js?v=41.0&rev=4';
-import { ICONS } from './icons.js?v=41.0&rev=4';
-import { mountArticles, openGuide } from './learn.js?v=41.0&rev=4';
+import { ASSET_QUERY, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, petSymbol, previewPhotoUrl } from './dom.js?v=43.0&rev=1';
+import { createAccount } from './account.js?v=43.0&rev=1';
+import { ICONS } from './icons.js?v=43.0&rev=1';
+import { mountArticles, openGuide } from './learn.js?v=43.0&rev=1';
+import { changeScreen, leaveTracks, motionEnabled, play, revealTotals, stopMotion } from './motion.js?v=43.0&rev=1';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
@@ -318,11 +319,12 @@ function refreshAccount(user, previousId) {
   swipeView?.refreshSaved();
 }
 
-async function toggleSaved(item) {
+async function toggleSaved(item, {saveOnly = false} = {}) {
   if (!validId(item?.id) || pending.has(item.id)) return null;
   pending.add(item.id);
   try {
     if (!(await account.requireUser('收藏'))) return null;
+    if (saveOnly && isSaved(item.id)) return true;
     const path = `/api/account/favorites/${item.id}`;
     const result = isSaved(item.id) ? await api.delete(path) : await api.put(path);
     account.setUser(result.user);
@@ -538,6 +540,7 @@ function ensureDiscover(route) {
           },
           openProfile: id => openProfile(id),
           prefetchAnimal,
+          hasUser: () => Boolean(account.getUser()),
           isSaved,
           toggleSaved,
           onGuide: openGuide,
@@ -627,10 +630,14 @@ function showHeroPets(overview = {}) {
     const name = pet?.name || label;
     button.querySelector('.hero-pet-name').textContent = name;
     button.setAttribute('aria-label', hasProfile ? `查看${label} ${name} 的動物檔案` : `探索待領養${label}`);
-    button.onclick = hasProfile ? () => openProfile(pet.id) : () => goTo('discover');
+    button.dataset.listingId = hasProfile ? pet.id : '';
+    button.onclick = hasProfile ? () => openProfile(pet.id) : () => goTo('discover?species=' + species);
     image.hidden = true;
     if (source) {
-      image.onload = () => { image.hidden = false; };
+      image.onload = () => {
+        image.hidden = false;
+        if (screen === 'home') play(image, [{opacity: 0}, {opacity: 1}]);
+      };
       image.onerror = () => { image.hidden = true; };
       image.src = source;
     } else {
@@ -702,12 +709,15 @@ async function loadHome() {
     showMonthlyAdoptions(overview, fmt);
     delete totalsSection.dataset.loading;
     totalsSection.removeAttribute('aria-busy');
+    revealTotals(totalsSection, [[byId('total-count'),total],[byId('cats-count'),cats],[byId('dogs-count'),dogs]], fmt);
 
     showHeroPets(overview);
 
     const story = overview.featured;
     if (story && validId(story.id)) {
       const storyPhoto = byId('story-photo');
+      storyPhoto.parentElement.querySelector('.wfh-pet-symbol')?.remove();
+      storyPhoto.after(petSymbol(story.species));
       storyPhoto.hidden = !photoUrl(story.photo_url);
       if (!storyPhoto.hidden) {
         storyPhoto.alt = `${story.name} 的機構照片`;
@@ -726,6 +736,7 @@ async function loadHome() {
         ? `兩次官網觀察相隔 ${fmt(story.span_days)} 天。` : '';
       byId('story-wait-copy').textContent = interval + '查看等待數據';
       byId('story-button').disabled = false;
+      byId('story-button').dataset.listingId = story.id;
       byId('story-button').onclick = () => openProfile(story.id);
       delete storySection.dataset.loading;
       storySection.removeAttribute('aria-busy');
@@ -750,10 +761,24 @@ async function loadHome() {
   }
 }
 
-function refreshSaved() {
+let savedOwner;
+function refreshSaved(entering = false) {
   const target = byId('saved-list');
-  target.replaceChildren();
   const items = favorites();
+  const owner = account.getUser()?.id;
+  const visible = screen === 'saved' && motionEnabled() && !document.querySelector('dialog[open]');
+  const old = new Map();
+  if (owner && owner === savedOwner) {
+    for (const card of target.querySelectorAll('.saved-card:not([data-removing])')) {
+      old.set(card.dataset.listingId, {card, rect: visible && !entering ? card.getBoundingClientRect() : null});
+    }
+  }
+  savedOwner = owner;
+  const records = [...items].reverse().map(item => old.get(item.id)?.card || createSavedCard(item));
+  const previousFocus = target.contains(document.activeElement) ? document.activeElement : null;
+  const focusedCard = previousFocus?.closest('.saved-card');
+  const index = focusedCard ? Array.from(target.children).indexOf(focusedCard) : -1;
+  target.replaceChildren(...records);
   byId('saved-count-note').textContent = items.length ? `共 ${items.length.toLocaleString('zh-HK')} 則檔案` : '';
   if (!items.length) {
     const box = newText('div', '', 'saved-empty');
@@ -768,23 +793,57 @@ function refreshSaved() {
       box.append(newText('p', '登入後可查看你收藏的毛孩。'), login);
     }
     target.append(box);
-    return;
   }
-  for (const item of [...items].reverse()) target.append(createSavedCard(item));
+  if (index >= 0) {
+    const fallback = records[Math.min(index, records.length - 1)]?.querySelector('.saved-remove') || target.querySelector('a, button');
+    (previousFocus.isConnected ? previousFocus : fallback)?.focus({preventScroll:true});
+  }
+  if (!visible) return;
+  const bounds = target.getBoundingClientRect();
+  const placements = records.map(card => ({card, rect:card.getBoundingClientRect()}));
+  let step = 0;
+  for (const {card, rect} of placements) {
+    const prior = old.get(card.dataset.listingId)?.rect;
+    old.delete(card.dataset.listingId);
+    if (rect.bottom < 0 || rect.top > innerHeight) continue;
+    if (!prior) {
+      play(card, [{opacity:0, translate:'0 9px'}, {opacity:1, translate:'0 0'}],
+        {duration:230, delay:Math.min(step++, 6) * 35});
+    } else if (Math.abs(prior.top - rect.top) > 1) {
+      play(card, [{translate:'0 ' + (prior.top - rect.top) + 'px'}, {translate:'0 0'}], {duration:260, delay:60});
+    }
+  }
+  for (const {card, rect} of old.values()) {
+    if (!rect || rect.bottom < 0 || rect.top > innerHeight) continue;
+    card.inert = true;
+    card.dataset.removing = '';
+    card.style.top = (rect.top - bounds.top) + 'px';
+    card.style.width = rect.width + 'px';
+    target.append(card);
+    const exit = play(card, [{scale:1, opacity:1}, {scale:.90, opacity:0}], {duration:160});
+    const remove = () => card.remove();
+    exit.finished.then(remove,remove);
+  }
 }
 
 function createSavedCard(item) {
   const record = newText('article', '', 'saved-card');
+  record.dataset.listingId = item.id;
   const open = newText('button', '', 'saved-open');
   open.type = 'button';
   open.setAttribute('aria-label', `查看 ${item.name} 的動物檔案`);
-  const thumbnail = newText(photoUrl(item.photo_url) ? 'img' : 'span', '', 'saved-image');
+  const fallback = () => {
+    const symbol = petSymbol(item.species);
+    symbol.classList.add('saved-image');
+    return symbol;
+  };
+  const thumbnail = photoUrl(item.photo_url) ? newText('img', '', 'saved-image') : fallback();
   if (thumbnail.tagName === 'IMG') {
     thumbnail.src = previewPhotoUrl(item.photo_url, 'thumb');
     thumbnail.alt = '';
     thumbnail.loading = 'lazy';
     thumbnail.referrerPolicy = 'no-referrer';
-    thumbnail.addEventListener('error', () => thumbnail.replaceWith(newText('span', '', 'saved-image')), { once: true });
+    thumbnail.addEventListener('error', () => thumbnail.replaceWith(fallback()), { once: true });
   }
   const words = newText('span', '', 'saved-text');
   const species = { cat: '貓咪', dog: '狗狗' }[item.species];
@@ -798,7 +857,12 @@ function createSavedCard(item) {
   const remove = newText('button', '移除', 'saved-remove');
   remove.type = 'button';
   remove.setAttribute('aria-label', `移除 ${item.name} 收藏`);
-  remove.onclick = () => toggleSaved(item);
+  remove.onclick = async () => {
+    if (remove.getAttribute('aria-busy') === 'true') return;
+    remove.setAttribute('aria-busy','true');
+    try { await toggleSaved(item); }
+    finally { remove.removeAttribute('aria-busy'); }
+  };
   record.append(open, remove);
   return record;
 }
@@ -916,6 +980,12 @@ function navigate(event) {
     byId('insights').querySelector('.mi-fullscreen-dialog[open]')?.close();
   }
   if (screen) scrollPositions.set(screen, content.scrollTop);
+  const previous = screen;
+  const intro = next === 'home' && !mounts.has(next) && !animal;
+  if (previous) {
+    stopMotion(byId(previous));
+    latestProfileTicket++;
+  }
   screen = next;
   if (screen !== 'discover') clearDiscoverWarmup();
   for (const viewName of views) byId(viewName).hidden = screen !== viewName;
@@ -937,11 +1007,15 @@ function navigate(event) {
   }
   content.scrollTop = (insightsRoute && !returning) || route.centreId || focusId ? 0 : scrollPositions.get(screen) || 0;
   if (returning?.link?.isConnected) returning.link.focus({ preventScroll: true });
-  if (screen === 'saved') refreshSaved();
+  changeScreen(previous, screen, intro);
+  if (screen === 'saved') refreshSaved(true);
   if (animal) openProfile(animal, { fromDeepLink });
 }
 
 byId('saved-guide-btn')?.addEventListener('click', openGuide);
+document.querySelector('.explore-button').addEventListener('click', event => {
+  if (!event.metaKey && !event.ctrlKey && !event.shiftKey) leaveTracks(event.currentTarget);
+});
 
 function updatePhoneClock() {
   const node = byId('iphone-time');

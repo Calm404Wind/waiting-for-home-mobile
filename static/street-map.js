@@ -1,7 +1,7 @@
 import './vendor/leaflet/leaflet.js';
-import { districtLabels, districtName, placeDistrictLabels } from './map-geography.js?v=41.0&rev=4';
-import { regionOf } from './map-regions.js?v=41.0&rev=4';
-import { hongKongLand } from './hk-land.js?v=41.0&rev=4';
+import { districtLabels, districtName, placeDistrictLabels } from './map-geography.js?v=43.0&rev=1';
+import { regionOf } from './map-regions.js?v=43.0&rev=1';
+import { hongKongLand } from './hk-land.js?v=43.0&rev=1';
 
 const HONG_KONG = [[22.14, 113.82], [22.57, 114.46]];
 const boundaryStyle = {
@@ -69,10 +69,11 @@ function cartoLayer(L, key) {
 
 export function createStreetMap(canvas, points, selected, makePin, onUnavailable, onCentre) {
   const L = window.L;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const map = L.map(canvas, {
     center: [22.345, 114.155], zoom: 10, minZoom: 9, maxZoom: 19,
     maxBounds: [[21.99, 113.64], [22.72, 114.62]], maxBoundsViscosity: .9,
-    zoomControl: false, zoomSnap: .25,
+    zoomControl: false, zoomSnap: .25, zoomAnimation: !reduced.matches, fadeAnimation: !reduced.matches,
   });
   map.attributionControl.setPrefix(false);
   L.control.zoom({position: 'bottomright', zoomInTitle: '放大地圖', zoomOutTitle: '縮小地圖'}).addTo(map);
@@ -92,6 +93,19 @@ export function createStreetMap(canvas, points, selected, makePin, onUnavailable
   let disposed = false;
   let region = '全港';
   let pendingView = null;
+  let flying = false;
+  function stopFlight() {
+    if (!flying) return;
+    flying = false;
+    // Leaflet stop() can animate a final zoom-snap. Settle synchronously so
+    // the pin under the new contact stays still for hit testing and drag.
+    map.setView(map.getCenter(), map.getZoom(), {animate:false, reset:true});
+  }
+  map.on('moveend', () => { flying = false; });
+  for (const type of ['pointerdown','wheel','keydown']) {
+    canvas.addEventListener(type, stopFlight, {capture:true, passive:true});
+  }
+  reduced.addEventListener('change', stopFlight);
   const stage = canvas.parentElement;
   const dialog = document.createElement('dialog');
   dialog.className = 'mi-fullscreen-dialog';
@@ -259,31 +273,37 @@ export function createStreetMap(canvas, points, selected, makePin, onUnavailable
     }
     constrainPinTags();
   }
-  function focus(id) {
+  function focus(id, animate = false) {
     if (!canvas.clientWidth || !canvas.clientHeight) {
       pendingView = () => focus(id);
       return;
     }
     pendingView = null;
     const match = pins.find(({point}) => point.id === id || point.entries.some(entry => entry.id === id));
-    if (match) map.setView(match.marker.getLatLng(), Math.max(map.getZoom(), 14), {animate: false});
+    if (!match) return;
+    stopFlight();
+    const target = match.marker.getLatLng(), zoom = Math.max(map.getZoom(), 14);
+    flying = animate && !reduced.matches;
+    if (flying) map.flyTo(target, zoom, {duration:.32});
+    else map.setView(target, zoom, {animate:false});
   }
-  function fit(area = '全港') {
+  function fit(area = '全港', animate = false) {
     if (!canvas.clientWidth || !canvas.clientHeight) {
       pendingView = () => fit(area);
       return;
     }
     pendingView = null;
+    stopFlight();
     const group = pins.filter(({point}) => regionOf(point.district) === area);
-    if (area === '全港' || !group.length) {
-      map.fitBounds(HONG_KONG, {padding: [8, 10], animate: false});
-    } else {
-      map.fitBounds(L.latLngBounds(group.map(({marker}) => marker.getLatLng())), {
-        padding: [28, 40], maxZoom: 14, animate: false,
-      });
-    }
+    const overview = area === '全港' || !group.length;
+    const bounds = overview ? HONG_KONG : L.latLngBounds(group.map(({marker}) => marker.getLatLng()));
+    const options = overview ? {padding:[8,10]} : {padding:[28,40], maxZoom:14};
+    flying = animate && !reduced.matches;
+    if (flying) map.flyToBounds(bounds, {...options, duration:.35});
+    else map.fitBounds(bounds, {...options, animate:false});
   }
   function resize() {
+    if (!canvas.clientWidth) stopFlight();
     if (!disposed && canvas.clientWidth && canvas.clientHeight) {
       map.invalidateSize({pan: false});
       pendingView?.();
@@ -297,6 +317,8 @@ export function createStreetMap(canvas, points, selected, makePin, onUnavailable
     setDistricts, setRegion, updateSelection, focus, fit, resize,
     destroy() {
       disposed = true;
+      reduced.removeEventListener('change', stopFlight);
+      stopFlight();
       tagSizes.disconnect();
       observer.disconnect();
       if (dialog.open) dialog.close();
