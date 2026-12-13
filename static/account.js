@@ -1,5 +1,5 @@
-import { el, ensureStylesheet } from './dom.js?v=41.0.1';
-import { ICONS as SVGS } from './icons.js?v=41.0.1';
+import { el, ensureStylesheet } from './dom.js?v=41.0&rev=3';
+import { ICONS as SVGS } from './icons.js?v=41.0&rev=3';
 
 const QUESTIONS = [
   ['budget', '長期照顧預算', '', ['已有固定預算及儲備', '正在規劃開支', '尚未評估']],
@@ -674,14 +674,12 @@ export function createAccount({ api, onChange, navigate }) {
     const favCount = Array.isArray(user.favorites) ? user.favorites.length : 0;
 
     const statsRow = el('div', 'profile-stats');
-    for (const [val, labelText] of [
-      [String(favCount), '收藏'],
-      [score === null ? '待測' : `${score}%`, '準備度'],
-    ]) {
-      const cell = el('div', 'profile-stat-item');
-      cell.append(el('strong', '', val), el('span', '', labelText));
-      statsRow.append(cell);
-    }
+    const savedStat = el('a', 'profile-stat-item');
+    savedStat.href = '#saved';
+    savedStat.append(el('strong', '', favCount.toLocaleString('zh-HK')), el('span', '', '收藏'));
+    const readinessStat = el('div', 'profile-stat-item');
+    readinessStat.append(el('strong', '', score === null ? '待測' : `${score}%`), el('span', '', '準備度'));
+    statsRow.append(savedStat, readinessStat);
     profileCard.append(statsRow);
 
     const archiveBtn = el('button', 'match-archive-card');

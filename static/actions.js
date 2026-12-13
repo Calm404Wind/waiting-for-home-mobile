@@ -1,10 +1,10 @@
-import { ASSET_VERSION, el as makeElement, ensureStylesheet } from './dom.js?v=41.0.1';
-import { ICONS } from './icons.js?v=41.0.1';
+import { ASSET_QUERY, el as makeElement, ensureStylesheet } from './dom.js?v=41.0&rev=3';
+import { ICONS } from './icons.js?v=41.0&rev=3';
 
 let qrModulePromise = null;
 function loadQrCode() {
   if (!qrModulePromise) {
-    qrModulePromise = import(`./qr.js?v=${ASSET_VERSION}`)
+    qrModulePromise = import(`./qr.js?${ASSET_QUERY}`)
       .then(mod => mod.default)
       .catch(error => {
         qrModulePromise = null;

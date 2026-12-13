@@ -4,7 +4,7 @@
 
 手機以全螢幕呈現，桌面以手機外框預覽。點選地圖上的中心可進入該中心的完整名單，再按年齡篩選。探索頁也支援動物名字、地區或機構搜尋及復原略過。數據頁的「生命流向」可直接打開 VERITY 的原始紀錄，「資料解讀」說明兩期快照的涵蓋範圍。
 
-在「數據 → 等待」可以按年齡組查看有起算依據的檔案。點選紅點可閱讀該動物的故事，再開啟照片、狀態紀錄及機構原文。圖中列出每個個案的日期依據。只有月份的紀錄以估算範圍顯示。獲救至快照的時間可能包含醫療和暫養期。動物檔案預設顯示已收錄的機構介紹和記錄日期。支援更新的機構會另有按鈕，可查閱官網目前的文字。
+在「數據 → 等待」可以左右滑動瀏覽年齡組，雙指縮放至 50% 至 250%，點擊百分比回到 100%。點選紅點或灰點可查看對應的動物卡片、故事、起算依據及機構原文。只有月份的紀錄以估算範圍顯示。獲救至快照的時間可能包含醫療和暫養期。動物檔案預設顯示已收錄的機構介紹和記錄日期。支援更新的機構會另有按鈕，可查閱官網目前的文字。
 
 ## 啟動完整 Demo
 
@@ -20,9 +20,9 @@
 
 Compose 會啟動 MongoDB、匯入隨倉庫附上的兩期目錄，再啟動 FastAPI。照片程式會驗證每個壓縮檔的 SHA-256，並把檔案放到 `archive/`。只想核對資料與互動邏輯時，可先啟動 Compose，動物照片會在還原後供應。
 
-中心地圖預設以 OpenStreetMap 顯示街道、地名和領養中心，支援拖動、縮放、全螢幕及切換香港地政總署航拍底圖。選取中心後，可以查看領養名單，或用「附近街景」在 Google Maps 開啟該座標。上述操作均無需 API 金鑰。街道底圖無法載入時，畫面會提示並顯示行政區示意圖，按「重試街道圖」可重新載入。
+中心地圖預設使用隨專案提供的香港海岸線、十八區邊界及區名，支援拖動、縮放與全螢幕。切換「全港／新界／九龍／港島」會聚焦區內中心並更新領養名單。「附近街景」會另開 Google Maps。
 
-若要使用 AI Studio 版的 Google 街道圖、衛星圖與街景控制，在專案根目錄的 `.env` 設定 `ADOPTION_GOOGLE_MAPS_BROWSER_KEY`，再執行 `docker compose up -d`。從 AI Studio 匯入時也可沿用 `VITE_GOOGLE_MAPS_API_KEY`。兩者都有值時，優先使用 `ADOPTION_GOOGLE_MAPS_BROWSER_KEY`。請使用限定網站和 Maps JavaScript API 的瀏覽器金鑰。
+若要啟用 CARTO Positron 無字底圖，可將已限制網站網域的 CARTO 瀏覽器金鑰填入部署版 `static/index.html` 的 `<meta name="carto-basemaps-key" content="">`，然後重新部署。欄位留空即可使用本機地圖。CARTO 拒絕或無法提供圖磚時，會切換至本機行政區示意圖。[CARTO Basemaps 金鑰說明](https://carto.com/basemaps/apikey/)
 
 若本機已有可用的 MongoDB，也可直接啟動 Python 服務。
 
@@ -43,9 +43,16 @@ python -m unittest discover -s backend -t .
 
 ## 小組固定測試網址（現有 Windows 主機）
 
+在已部署 Demo 的 Windows 電腦上，可直接雙擊專案根目錄的啟動檔：
+
+- **[Start-Local.cmd](Start-Local.cmd)** 開啟本機首頁，可離線使用本機名錄和已下載的動物照片。它不切換小組分享狀態。
+- **[Start-Group.cmd](Start-Group.cmd)** 啟動本機服務、小組閘道及固定網址轉送，確認公開登入頁可用後開啟瀏覽器。組員使用原有帳戶和密鑰登入。
+
+兩個入口都會在需要時啟動 Docker Desktop，並使用這台主機已部署的應用程式、資料庫及照片。更新原始碼後需另行重建應用程式映像及更新小組閘道，才能切換到新版。若只想檢查服務，可從命令列加上 `-NoBrowser`。
+
 組員以瀏覽器開啟主機管理者提供的 HTTPS 網址，再用小組帳戶和密鑰登入。MongoDB 與照片由主機提供。srv.us 以主機專用 SSH 金鑰和轉送編號決定網址。保留同一把金鑰和編號 `1`，斷線重連或重啟電腦後仍使用同一網址。[srv.us 固定網址說明](https://docs.srv.us/#exposing-services)
 
-`tools/group_host/` 內的三個檔案用於維護現有 Windows 小組主機。該主機已安裝 Docker Desktop、Windows OpenSSH 和 curl，並以 Compose 專案 `waiting-home-ui-merge-qa` 運行主服務。管理者將這三個檔案複製到 `%LOCALAPPDATA%\WaitingForHome\stable-group\`。專用 SSH 私鑰和已核實的伺服器主機金鑰紀錄亦存放在這個私人目錄。群組登入沿用 `%LOCALAPPDATA%\WaitingForHome\group-key\config.json`。設定含帳戶名稱、用於核對密鑰的 scrypt 雜湊與 salt，以及工作階段簽名金鑰，由管理者在主機上保管。[登入設定格式](backend/group_access.py)
+小組主機使用 `tools/group_host/` 內的 `Start-StableGroup.ps1`、`Run-StableRelay.ps1` 和 `wfh_stable_adapter.py`。該主機已安裝 Docker Desktop、Windows OpenSSH 和 curl，並以 Compose 專案 `waiting-home-ui-merge-qa` 運行主服務。管理者將這三個檔案複製到 `%LOCALAPPDATA%\WaitingForHome\stable-group\`。專用 SSH 私鑰和已核實的伺服器主機金鑰紀錄亦存放在這個私人目錄。群組登入沿用 `%LOCALAPPDATA%\WaitingForHome\group-key\config.json`。設定含帳戶名稱、用於核對密鑰的 scrypt 雜湊與 salt，以及工作階段簽名金鑰，由管理者在主機上保管。[登入設定格式](backend/group_access.py)
 
 主機開機後，先登入持有這些檔案的 Windows 帳戶，讓 Docker Desktop 及主服務啟動。現有登入排程 `WaitingForHome-StableGroupRelay` 會執行 `Run-StableRelay.ps1 -PublicHost <固定主機名>`，在確認受保護的閘道就緒後轉送 `127.0.0.1:8062`，之後會自動重連。電腦需要保持開機、連網及清醒。
 

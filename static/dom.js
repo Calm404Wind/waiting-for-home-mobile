@@ -1,6 +1,8 @@
-import { ICONS } from './icons.js?v=41.0.1';
+import { ICONS } from './icons.js?v=41.0&rev=3';
 
-export const ASSET_VERSION = '41.0.1';
+export const ASSET_VERSION = '41.0';
+// Distinguish the redesigned map from the earlier immutable v41.0 preview assets.
+export const ASSET_QUERY = `v=${ASSET_VERSION}&rev=3`;
 
 export const SWIPE_PAGE_SIZE = 14;
 export const SWIPE_VIEW_MODE_KEY = 'waitingForHomeDiscoverView';
@@ -98,7 +100,7 @@ export function ensureStylesheet(path, customId) {
       const link = document.createElement('link');
       link.id = linkId;
       link.rel = 'stylesheet';
-      link.href = path.includes('?') ? path : `${path}?v=${ASSET_VERSION}`;
+      link.href = path.includes('?') ? path : `${path}?${ASSET_QUERY}`;
       link.onload = () => {
         link.dataset.loaded = 'true';
         resolve();

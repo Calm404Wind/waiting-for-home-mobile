@@ -1,0 +1,44 @@
+.mi-street-canvas .leaflet-tile-pane {
+  filter: sepia(.22) saturate(.82) brightness(1.01) contrast(.96);
+}
+
+.mi-street-canvas[data-basemap="local"] {
+  background: #e5efeb;
+}
+
+.mi-street-canvas .mi-pin-tag {
+  left: calc(50% + var(--mi-tag-shift, 0px));
+  max-width: var(--mi-tag-max-width);
+  white-space: normal;
+  width: max-content;
+}
+
+.mi-street-canvas .mi-pin.tag-below .mi-pin-tag {
+  top: calc(100% + 2px);
+  bottom: auto;
+}
+
+.mi-street-canvas.leaflet-container .leaflet-control-zoom a {
+  width: 44px;
+  height: 44px;
+  line-height: 44px;
+}
+
+.mi-street-canvas .mi-district-label-pane {
+  z-index: 450;
+  pointer-events: none;
+}
+
+.mi-street-canvas .mi-district-label {
+  pointer-events: none;
+}
+
+.mi-district-label span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: #694e39;
+  font: 600 11.5px/1.2 var(--app-display, sans-serif);
+  white-space: nowrap;
+  text-shadow: 0 0 3px white, 1px 0 1px white, -1px 0 1px white, 0 1px 1px white, 0 -1px 1px white;
+  pointer-events: none;
+}

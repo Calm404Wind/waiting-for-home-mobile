@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f8f3ea">
+  <meta name="carto-basemaps-key" content="">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="description" content="滑動探索香港貓狗的公開領養名錄、領養中心和官網個案紀錄。">
@@ -13,12 +14,12 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="/static/icon-192.png">
-  <link rel="stylesheet" href="/static/app.css?v=41.0.1">
-  <link rel="modulepreload" href="/static/dom.js?v=41.0.1">
-  <link rel="modulepreload" href="/static/account.js?v=41.0.1">
-  <link rel="modulepreload" href="/static/icons.js?v=41.0.1">
-  <link rel="modulepreload" href="/static/learn.js?v=41.0.1">
-  <script type="module" src="/static/mobile.js?v=41.0.1"></script>
+  <link rel="stylesheet" href="/static/app.css?v=41.0&amp;rev=3">
+  <link rel="modulepreload" href="/static/dom.js?v=41.0&amp;rev=3">
+  <link rel="modulepreload" href="/static/account.js?v=41.0&amp;rev=3">
+  <link rel="modulepreload" href="/static/icons.js?v=41.0&amp;rev=3">
+  <link rel="modulepreload" href="/static/learn.js?v=41.0&amp;rev=3">
+  <script type="module" src="/static/mobile.js?v=41.0&amp;rev=3"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" media="print" onload="this.onload=null;this.media='all'" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&amp;display=swap">
@@ -181,6 +182,7 @@
       </section>
 
       <section id="saved" class="app-screen saved-screen" aria-labelledby="saved-heading" hidden>
+        <a href="#account" class="privacy-back">‹ 返回</a>
         <header class="screen-title">
           <h1 id="saved-heading">我的收藏</h1>
           <p id="saved-count-note" class="source-note"></p>
@@ -204,6 +206,7 @@
                 </svg>
               </span>
               <strong>我的收藏</strong>
+              <span id="header-count" class="quick-link-badge" hidden></span>
             </a>
             <button type="button" id="saved-guide-btn" class="quick-link-item">
               <span class="feature-icon feature-amber" aria-hidden="true">
@@ -263,8 +266,9 @@
           <section class="privacy-card">
             <span class="privacy-index">04</span>
             <h2>地圖服務與私隱</h2>
-            <p>街道圖由 OpenStreetMap 提供。切換至航拍時，瀏覽器會向香港地政總署載入影像及地名。網上底圖無法載入時，會顯示本機行政區示意圖。<a href="https://osmfoundation.org/wiki/Privacy_Policy" target="_blank" rel="noopener noreferrer">OpenStreetMap 基金會私隱政策</a> · <a href="https://portal.csdi.gov.hk/csdi-webpage/doc/TNC" target="_blank" rel="noopener noreferrer">地政總署地圖使用條款</a></p>
-            <p>使用 Google 地圖或開啟其連結時，適用 <a href="https://maps.google.com/help/terms_maps/" target="_blank" rel="noopener noreferrer">Google Maps 服務條款</a> 及 <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google 隱私權政策</a>。</p>
+            <p>地圖預設使用本機的香港海岸線與十八區資料。網站啟用 CARTO Positron 時，瀏覽器會向 CARTO 載入以 OpenStreetMap 資料製作的無字底圖。圖磚無法載入時會顯示本機示意圖。<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> · <a href="https://carto.com/attributions" target="_blank" rel="noopener noreferrer">CARTO</a></p>
+            <p>區界與區名位置依香港特別行政區政府的開放資料製作。<a href="https://www.had.gov.hk/psi/hong-kong-administrative-boundaries/hksar_18_district_boundary.json" target="_blank" rel="noopener noreferrer">民政事務總署行政區界</a> · <a href="https://portal.csdi.gov.hk/csdi-webpage/dataset/landsd_rcd_1637221775627_85634" target="_blank" rel="noopener noreferrer">地政總署香港地形圖</a></p>
+            <p>點選中心的「Google Maps」或「附近街景」會另開 Google Maps，並把該中心座標帶到 Google。<a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google 私隱政策</a></p>
           </section>
         </div>
       </section>

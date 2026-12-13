@@ -877,6 +877,7 @@ a { color: inherit; }
 }
 
 .quick-link-item {
+  position: relative;
   min-height: 70px;
   padding: 8px 4px;
   border-radius: 14px;
@@ -901,6 +902,31 @@ a { color: inherit; }
   font-weight: 700;
   white-space: nowrap;
 }
+
+.quick-link-badge {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 4px;
+  min-width: 18px;
+  padding: 1px 5px;
+  border: 1px solid #fff8ee;
+  border-radius: 999px;
+  background: var(--app-accent);
+  color: white;
+  font-size: .68rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  text-align: center;
+}
+#header-count[hidden] { display: none !important; }
+
+.profile-stats a.profile-stat-item {
+  min-height: 44px;
+  text-decoration: none;
+}
+.profile-stats a.profile-stat-item strong { color: var(--app-accent); }
+.profile-stats a.profile-stat-item:is(:hover, :focus-visible) span { text-decoration: underline; }
 
 .feature-icon {
   width: 38px;

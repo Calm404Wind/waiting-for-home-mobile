@@ -1,5 +1,6 @@
 const CACHE_PREFIX = 'waiting-for-home-mobile-';
-const APP_CACHE = `${CACHE_PREFIX}v41.0.1`;
+const APP_CACHE = `${CACHE_PREFIX}v41.0`;
+const ASSET_QUERY = 'v=41.0&rev=3';
 // Let the access gateway handle every navigation and resource on test tunnels.
 // A cached shell can hide the login page when the group session expires.
 const isTestTunnel = ['.trycloudflare.com', '.app.lhr.life', '.srv.us', '.devtunnels.ms']
@@ -30,15 +31,20 @@ const LAZY_ASSETS = [
   '/static/swipe.js',
   '/static/insights.js',
   '/static/flow-paths.js',
+  '/static/scatter-viewport.js',
   '/static/profile.js',
   '/static/actions.js',
   '/static/qr.js',
   '/static/street-map.js',
-  '/static/hk-aerial.js',
+  '/static/district-atlas.js',
+  '/static/hk-district-land.js',
+  '/static/hk-land.js',
+  '/static/map-geography.js',
+  '/static/map-regions.js',
+  '/static/map.css',
   '/static/wait-labels.js',
   '/static/vendor/leaflet/leaflet.js',
   '/static/vendor/leaflet/leaflet.css',
-  '/static/landsd-logo.jpg',
 ];
 
 const CACHEABLE = new Set([...SHELL, ...LAZY_ASSETS]);
@@ -52,12 +58,30 @@ self.addEventListener('install', event => {
     event.waitUntil(self.skipWaiting());
     return;
   }
-  event.waitUntil(caches.open(APP_CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  const shell = SHELL.map(path => new Request(/\.(js|css)$/.test(path) ? `${path}?${ASSET_QUERY}` : path, {cache: 'reload'}));
+  event.waitUntil(caches.open(APP_CACHE).then(cache => cache.addAll(shell)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith(CACHE_PREFIX) && (isTestTunnel || key !== APP_CACHE))
     .map(key => caches.delete(key)))).then(() => self.clients.claim()));
+});
+
+self.addEventListener('message', event => {
+  if (isTestTunnel || event.source?.type !== 'window' || event.origin !== self.location.origin ||
+      event.data?.type !== 'cache-visited-static' || !Array.isArray(event.data.paths)) return;
+  const visited = new Set(event.data.paths);
+  // Intersect with this build's fixed public assets. Leaflet JS uses a bare vendor import.
+  const paths = LAZY_ASSETS.map(path => path === '/static/vendor/leaflet/leaflet.js' ? path : `${path}?${ASSET_QUERY}`)
+    .filter(path => visited.has(path));
+  if (!paths.length) return;
+  event.waitUntil(caches.open(APP_CACHE).then(cache => Promise.allSettled(paths.map(async path => {
+    if (await cache.match(path)) return;
+    const response = await fetch(path, {cache: 'force-cache', credentials: 'omit', mode: 'same-origin', redirect: 'error'});
+    if (response.ok && /^(?:text\/css|(?:text|application)\/javascript)\b/i.test(response.headers.get('Content-Type') || '')) {
+      await cache.put(path, response);
+    }
+  }))));
 });
 
 self.addEventListener('fetch', event => {
@@ -70,8 +94,11 @@ self.addEventListener('fetch', event => {
   event.respondWith(fetch(event.request).then(async response => {
     if (response.ok) {
       const cache = await caches.open(APP_CACHE);
-      await cache.put(shellUrl, response.clone());
+      await cache.put(event.request, response.clone());
     }
     return response;
-  }).catch(async () => (await caches.match(shellUrl)) || Response.error()));
+  }).catch(async () => {
+    const cache = await caches.open(APP_CACHE);
+    return (await cache.match(event.request)) || Response.error();
+  }));
 });

@@ -1,54 +1,12 @@
-import { ASSET_VERSION, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=41.0.1';
-import { ICONS } from './icons.js?v=41.0.1';
-import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=41.0.1';
-import { flowPathCounts, flowSnapshotDates } from './flow-paths.js?v=41.0.1';
+import { ASSET_QUERY, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=41.0&rev=3';
+import { ICONS } from './icons.js?v=41.0&rev=3';
+import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=41.0&rev=3';
+import { flowPathCounts, flowSnapshotDates } from './flow-paths.js?v=41.0&rev=3';
+import { REGIONS, regionOf } from './map-regions.js?v=41.0&rev=3';
+import { bindScatterViewport, MIN_SCATTER_SCALE, MAX_SCATTER_SCALE } from './scatter-viewport.js?v=41.0&rev=3';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const numberFormat = new Intl.NumberFormat('zh-HK');
-
-let googleMapsBundlePromise = null;
-let mapsAuthFailed = false;
-function loadGoogleMapsBundle(api) {
-  if (!googleMapsBundlePromise) {
-    googleMapsBundlePromise = (async () => {
-      const cfg = await api.get('/api/maps-config');
-      const key = typeof cfg?.apiKey === 'string' ? cfg.apiKey.trim() : '';
-      if (!key || mapsAuthFailed) return null;
-      if (!window.google?.maps?.importLibrary) {
-        await new Promise((resolve, reject) => {
-          const script = document.createElement('script');
-          const query = new URLSearchParams({ key, v: 'weekly', language: 'zh-HK', region: 'HK',
-            loading: 'async', callback: 'waitingForHomeMapsReady' });
-          window.gm_authFailure = () => {
-            mapsAuthFailed = true;
-            window.dispatchEvent(new Event('adoption-maps-unavailable'));
-            reject(new Error('Maps unavailable'));
-          };
-          window.waitingForHomeMapsReady = () => {
-            delete window.waitingForHomeMapsReady;
-            resolve();
-          };
-          script.async = true;
-          script.onerror = () => {
-            delete window.waitingForHomeMapsReady;
-            script.remove();
-            reject(new Error('Maps unavailable'));
-          };
-          script.src = 'https://maps.googleapis.com/maps/api/js?' + query;
-          document.head.append(script);
-        });
-      }
-      const [maps, markers, core] = await Promise.all(
-        ['maps', 'marker', 'core'].map(name => window.google.maps.importLibrary(name)));
-      return { Map: maps.Map, AdvancedMarkerElement: markers.AdvancedMarkerElement, LatLngBounds: core.LatLngBounds };
-    })().catch(error => {
-      googleMapsBundlePromise = null;
-      throw error;
-    });
-  }
-  return googleMapsBundlePromise;
-}
-
 
 function drawing(tag, attributes, text) {
   const element = document.createElementNS(SVG, tag);
@@ -130,58 +88,6 @@ function panel(title, detail) {
   return block;
 }
 
-const HK_CENTER = { lat: 22.345, lng: 114.155 };
-const HK_MAX_BOUNDS = { south: 22.12, west: 113.78, north: 22.59, east: 114.48 };
-
-function project(longitude, latitude) {
-  return [12 + (longitude - 113.82) / .70 * 320, 10 + (22.58 - latitude) / .45 * 217];
-}
-
-function boundary(geometry) {
-  if (!geometry) return '';
-  if (geometry.type === 'GeometryCollection') return geometry.geometries.map(boundary).join(' ');
-  const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.type === 'MultiPolygon' ? geometry.coordinates : [];
-  return polygons.flatMap(polygon => polygon.map(ring => ring.map(([x, y], index) => {
-    const [left, top] = project(x, y);
-    return `${index ? 'L' : 'M'}${left.toFixed(2)},${top.toFixed(2)}`;
-  }).join('') + 'Z')).join(' ');
-}
-
-function districtMap(points, onCentre) {
-  const image = drawing('svg', {class:'mi-atlas', viewBox:'0 0 344 237', role:'group', 'aria-label':'香港領養中心地圖'});
-  const terrain = drawing('g', {'aria-hidden':'true'});
-  image.append(terrain);
-  const markers = new Map();
-  const maximum = Math.max(1, ...points.map(point => point.count));
-  const projected = points.map(point => {
-    const [centre] = point.entries;
-    const [x, y] = project(centre.longitude, centre.latitude);
-    return {point, x, y};
-  }).sort((first, second) => second.point.count - first.point.count);
-  for (const location of projected) {
-    const {point, x, y} = location;
-    const radius = point.count ? 8 + Math.sqrt(point.count / maximum) * 7 : 4.5;
-    const count = point.count ? format(point.count) + ' 則待領養檔案' : '尚無可對應的檔案';
-    const marker = drawing('g', {class:point.count ? 'mi-marker' : 'mi-marker mi-empty',
-      transform:`translate(${x} ${y})`, tabindex:'0', role:'button', 'aria-pressed':'false',
-      'aria-label':point.name + '，' + count});
-    marker.append(drawing('title', {}, point.name + ' · ' + count),
-      drawing('path', {d:scatterHitRegion(location, projected), fill:'transparent'}),
-      drawing('circle', {r:radius, class:'mi-marker-bubble', 'pointer-events':'none'}));
-    if (point.count) marker.append(drawing('text', {x:0,y:0}, format(point.count)));
-    marker.addEventListener('click', () => onCentre(point.id));
-    marker.addEventListener('keydown', event => {
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        onCentre(point.id);
-      }
-    });
-    image.append(marker);
-    markers.set(point.id, marker);
-  }
-  return {image, markers, terrain};
-}
-
 function centreMap(data, selectedCentre, onCentre, api, species, viewListings, offerExample) {
   const block = node('section', 'mi-panel');
   const centres = data.centres || [];
@@ -201,252 +107,179 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings, o
     count: entries.reduce((total, entry) => total + entry.count, 0),
   }));
   const shared = new Map(points.filter(point => point.entries.length > 1).map(point => [point.id, point]));
-  // An example is a real single-site centre. A shared coordinate represents
-  // several centres and its combined count cannot select one of their cards.
-  const example = !selectedCentre && offerExample
-    ? points.filter(point => point.entries.length === 1 && point.count > 0)
-      .reduce((best, point) => !best || point.count > best.count ? point : best, null)
-    : null;
+  const regionCentres = scope => scope === '全港' ? centres : centres.filter(c => regionOf(c.district) === scope);
+  const largest = entries => entries.reduce((best, c) => !best || c.count > best.count ? c : best, null);
+  const example = offerExample && largest(located.filter(c => c.count > 0));
   const initialCentre = selectedCentre || example?.id || '';
+  let selected = initialCentre, region = '全港', camera = selectedCentre ? 'centre' : 'region';
+  let map = null, geometry = null, geometryFailed = false, geometryRequest = null, mode = 'loading', destroyed = false;
 
   const head = node('div', 'mi-map-head');
-  head.append(node('h3', '', '尋找小動物'));
-  const resetMapBtn = button('mi-map-reset', '‹ 全港概覽', () => onCentre(''));
-  resetMapBtn.hidden = true;
+  const resetMapBtn = button('mi-map-reset', '‹ 全港概覽', () => changeSelection('', '全港'));
   resetMapBtn.setAttribute('aria-label', '清除中心篩選並返回全港視角');
-  head.append(resetMapBtn);
-  block.append(head);
-
+  head.append(node('h3', '', '尋找小動物'), resetMapBtn);
+  const regions = node('div', 'mi-regions');
+  regions.setAttribute('role', 'group');
+  regions.setAttribute('aria-label', '按大區查看領養中心');
+  const regionButtons = new Map();
+  for (const scope of REGIONS) {
+    const entries = regionCentres(scope);
+    const chip = button('mi-region', '', () => {
+      const regionalExample = largest(entries.filter(c => finite(c.longitude) && finite(c.latitude))) || largest(entries);
+      changeSelection(regionalExample?.id || '', scope);
+    });
+    chip.dataset.region = scope;
+    chip.append(node('span', '', scope), node('span', 'mi-region-count', format(entries.length)));
+    chip.setAttribute('aria-label', `${scope}，${format(entries.length)} 個中心`);
+    chip.disabled = scope !== '全港' && !entries.length;
+    regions.append(chip);
+    regionButtons.set(scope, chip);
+  }
   const stage = node('div', 'mi-map-stage');
-  const canvas = node('div', 'mi-map-canvas');
-  canvas.setAttribute('role', 'region');
-  canvas.setAttribute('aria-label', '香港領養中心 Google Maps 互動地圖');
-  let atlas;
-  let terrainRequest;
-  const loading = node('div', 'mi-map-canvas mi-map-loading', '正在載入街道地圖…');
+  const loading = node('div', 'mi-map-canvas mi-map-loading', '正在載入領養中心地圖…');
   loading.setAttribute('role', 'status');
   stage.append(loading);
-  block.append(stage);
-
-  const choices = select('mi-select mi-centre-choice', '選擇公開領養中心',
-    [['', '選擇領養中心'], ...[...shared].map(([id, point]) => [id, point.name]),
-      ...centres.map(centre => [centre.id, centre.name + '（' + format(centre.count) + ' 則）'])], initialCentre, onCentre);
+  block.append(head, regions, stage);
+  const choices = select('mi-select mi-centre-choice', '選擇公開領養中心', [], '', chooseCentre);
   if (centres.length) block.append(choices);
   const boundarySource = source('行政區邊界來源 ↗', data.districts_source_url);
-  if (boundarySource) {
-    boundarySource.hidden = true;
-    block.append(boundarySource);
-  }
-  const notice = node('p', 'mi-map-hint');
+  if (boundarySource) boundarySource.className = 'mi-boundary-source';
+  const notice = node('div', 'mi-map-hint');
   notice.setAttribute('role', 'status');
   notice.hidden = true;
-  block.append(notice);
-
   const card = node('div', 'mi-centre-card');
   card.hidden = true;
   card.setAttribute('aria-live', 'polite');
-  block.append(card);
+  block.append(notice, card);
+  if (boundarySource) block.append(boundarySource);
 
-  const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  let selected = initialCentre;
-  let focusSelection = Boolean(selectedCentre);
-  let gmap = null;
-  let street = null;
-  let fallbackStarted = false;
-  let LatLngBoundsCtor = null;
-  let destroyed = false;
-  const pinButtons = new Map();
-  const markerInstances = new Map();
-
-  function fitAllPoints() {
-    if (street) { street.fit(); return; }
-    if (!gmap || !LatLngBoundsCtor) return;
-    if (points.length >= 2) {
-      const bounds = new LatLngBoundsCtor();
-      for (const point of points) {
-        const [c] = point.entries;
-        bounds.extend({ lat: c.latitude, lng: c.longitude });
-      }
-      gmap.fitBounds(bounds, { top: 44, right: 32, bottom: 32, left: 32 });
-      return;
+  function updateChoices() {
+    choices.replaceChildren(new Option('選擇領養中心', ''));
+    for (const [id, point] of shared) {
+      if (region === '全港' || regionOf(point.district) === region) choices.add(new Option(point.name, id));
     }
-    gmap.setCenter(HK_CENTER);
-    gmap.setZoom(10.6);
+    for (const centre of regionCentres(region)) {
+      choices.add(new Option(`${centre.name}（${format(centre.count)} 則）`, centre.id));
+    }
+    for (const [name, chip] of regionButtons) chip.setAttribute('aria-pressed', String(name === region));
   }
 
-  function focusSelectedPoint(id) {
-    if (street) { street.focus(id); return; }
-    if (!gmap || !id) return;
-    const direct = points.find(p => p.id === id || p.entries.some(e => e.id === id));
-    if (!direct) return;
-    const [c] = direct.entries;
-    const target = { lat: c.latitude, lng: c.longitude };
-    const nextZoom = Math.max(gmap.getZoom() || 10.6, 13.2);
-    if (typeof gmap.moveCamera === 'function') {
-      gmap.moveCamera({ center: target, zoom: nextZoom });
-    } else {
-      gmap.setCenter(target);
-      gmap.setZoom(nextZoom);
+  function syncView() {
+    if (!map) return;
+    map.setRegion(region);
+    map.updateSelection(selected);
+    if (camera === 'centre') map.focus(selected);
+    else map.fit(region);
+  }
+
+  function changeSelection(id, scope = region, zoomToCentre = false) {
+    if (scope !== region) {
+      region = scope;
+      updateChoices();
+    }
+    const changed = selected !== id;
+    selected = id;
+    camera = id && zoomToCentre ? 'centre' : 'region';
+    choices.value = selected;
+    resetMapBtn.hidden = !selected && region === '全港';
+    showCentre(selected);
+    syncView();
+    onCentre(selected, changed);
+    if (zoomToCentre && !card.hidden) {
+      card.scrollIntoView({block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
     }
   }
 
-  function syncMarkersSelection(id) {
-    street?.updateSelection(id);
-    for (const [key, marker] of atlas?.markers || []) {
-      const active = key === id || shared.get(key)?.entries.some(entry => entry.id === id);
-      marker.setAttribute('aria-pressed', String(Boolean(active)));
-    }
-    for (const [key, pin] of pinButtons) {
-      const active = key === id || shared.get(key)?.entries.some(entry => entry.id === id);
-      pin.setAttribute('aria-pressed', String(Boolean(active)));
-      const entry = markerInstances.get(key);
-      if (entry) entry.marker.zIndex = active ? 2000 : entry.baseZ;
-    }
+  function chooseCentre(id) {
+    const district = shared.get(id)?.district || centres.find(centre => centre.id === id)?.district;
+    const scope = region === '全港' || !district ? region : regionOf(district) || '全港';
+    changeSelection(id, scope, Boolean(id));
   }
 
-  function clearGoogle() {
-    for (const { marker } of markerInstances.values()) marker.map = null;
-    markerInstances.clear();
-    pinButtons.clear();
-    gmap = null;
-  }
-  function makePin(point, activate) {
-    const countLabel = point.count ? `${format(point.count)} 則待領養檔案` : '暫無對應檔案';
-    const pin = button(`mi-pin${point.count ? '' : ' is-empty'}`, '', activate);
-    pin.setAttribute('aria-label', `${point.name}，${countLabel}`);
-    pin.setAttribute('aria-pressed', 'false');
+  function makePin(point) {
+    const pin = button(`mi-pin${point.count ? '' : ' is-empty'}`, '');
+    pin.setAttribute('aria-label', `${point.name}，${point.count ? format(point.count) + ' 則待領養檔案' : '暫無對應檔案'}`);
+    pin.dataset.point = point.id;
     const tag = node('span', 'mi-pin-tag', point.shortName);
     tag.setAttribute('aria-hidden', 'true');
     pin.append(tag, node('span', 'mi-pin-core', point.count ? format(point.count) : ''));
     return pin;
   }
-  function showNotice(text) {
-    notice.textContent = text;
-    notice.hidden = !text;
-  }
-  function atlasNotice(message) {
-    showNotice(message);
-    notice.append(button('mi-map-retry', '重試街道圖', () => {
-      fallbackStarted = false;
-      useStreetMap();
-    }));
-  }
-  function useAtlas() {
-    if (destroyed) return;
-    street?.destroy();
-    street = null;
-    atlas ??= districtMap(points, onCentre);
-    stage.replaceChildren(atlas.image);
-    syncMarkersSelection(selected);
-    if (boundarySource) boundarySource.hidden = false;
-    if (atlas.terrain.hasChildNodes()) {
-      atlasNotice('街道圖暫時無法載入，現顯示行政區示意圖。');
-      return;
+
+  function updateNotice() {
+    notice.replaceChildren();
+    if (mode === 'atlas') {
+      notice.append(node('span', '', '底圖暫時無法載入，現顯示行政區示意圖。'), button('mi-map-retry', '重試底圖', useStreetMap));
     }
-    atlasNotice('正在載入行政區邊界，可先點選中心。');
-    if (terrainRequest) return;
-    terrainRequest = api.get('/api/map-districts').then(geometry => {
+    if (mode === 'unavailable') {
+      notice.append(node('span', '', '地圖暫時無法載入，仍可從選單查看中心。'), button('mi-map-retry', '重試地圖', useStreetMap));
+    }
+    if (geometryFailed) {
+      notice.append(node('span', '', '行政區邊界暫時無法載入。'), button('mi-map-retry', '重試邊界', loadDistricts));
+    }
+    notice.hidden = !notice.childElementCount;
+    if (boundarySource) boundarySource.hidden = !geometry;
+  }
+
+  function loadDistricts() {
+    if (geometryRequest || geometry) return;
+    geometryFailed = false;
+    updateNotice();
+    geometryRequest = api.get('/api/map-districts').then(result => {
       if (destroyed) return;
-      if (!geometry?.features?.length) throw Error('Missing district boundaries');
-      for (const district of geometry.features) {
-        atlas.terrain.append(drawing('path', {d:boundary(district.geometry), class:'mi-terrain', 'fill-rule':'evenodd'}));
-      }
-      if (stage.contains(atlas.image)) atlasNotice('街道圖暫時無法載入，現顯示行政區示意圖。');
-    }).catch(() => {
-      if (destroyed || !stage.contains(atlas.image)) return;
-      atlasNotice('行政區邊界暫時無法載入，仍可點選中心。');
-      notice.append(button('mi-map-retry', '重試行政區邊界', useAtlas));
-    }).finally(() => { terrainRequest = null; });
+      if (!result?.features?.length) throw Error('Missing district boundaries');
+      geometry = result;
+      map?.setDistricts(geometry);
+    }).catch(() => { geometryFailed = true; }).finally(() => {
+      geometryRequest = null;
+      if (!destroyed) updateNotice();
+    });
+  }
+
+  async function useAtlas() {
+    if (destroyed || mode === 'atlas-loading' || mode === 'atlas') return;
+    mode = 'atlas-loading';
+    map?.destroy();
+    map = null;
+    stage.replaceChildren(loading);
+    try {
+      const {createDistrictAtlas} = await import(`./district-atlas.js?${ASSET_QUERY}`);
+      if (destroyed) return;
+      map = createDistrictAtlas(stage, points, chooseCentre);
+      mode = 'atlas';
+      if (geometry) map.setDistricts(geometry);
+      syncView();
+    } catch {
+      if (destroyed) return;
+      mode = 'unavailable';
+      stage.replaceChildren();
+    }
+    updateNotice();
   }
   async function useStreetMap() {
-    if (destroyed || fallbackStarted) return;
-    fallbackStarted = true;
-    clearGoogle();
+    if (destroyed || mode === 'street' || mode === 'connecting') return;
+    mode = 'connecting';
+    updateNotice();
     try {
       const [{createStreetMap}] = await Promise.all([
-        import(`./street-map.js?v=${ASSET_VERSION}`),
+        import(`./street-map.js?${ASSET_QUERY}`),
         ensureStylesheet('/static/vendor/leaflet/leaflet.css', 'waiting-for-home-leaflet-css'),
       ]);
       if (destroyed) return;
-      const streetCanvas = node('div', 'mi-map-canvas mi-street-canvas');
-      streetCanvas.setAttribute('role', 'region');
-      streetCanvas.setAttribute('aria-label', '香港領養中心互動街道地圖');
-      stage.replaceChildren(streetCanvas);
-      if (boundarySource) boundarySource.hidden = true;
-      showNotice('');
-      street = createStreetMap(streetCanvas, points, selected,
-        point => makePin(point, () => onCentre(point.id)), useAtlas, showNotice);
-      if (focusSelection) focusSelectedPoint(selected);
-      else if (!example) fitAllPoints();
+      map?.destroy();
+      map = null;
+      const canvas = node('div', 'mi-map-canvas mi-street-canvas');
+      canvas.setAttribute('role', 'region');
+      canvas.setAttribute('aria-label', '香港領養中心互動地圖');
+      stage.replaceChildren(canvas);
+      mode = 'street';
+      map = createStreetMap(canvas, points, selected, makePin, useAtlas, chooseCentre);
+      if (geometry) map.setDistricts(geometry);
+      syncView();
     } catch {
       useAtlas();
     }
   }
-  window.addEventListener('adoption-maps-unavailable', useStreetMap);
-  const fallbackTimer = setTimeout(useStreetMap, 10000);
-  loadGoogleMapsBundle(api)
-    .then(bundle => {
-      if (destroyed || fallbackStarted) return;
-      if (!bundle || mapsAuthFailed) return useStreetMap();
-      const { Map: GoogleMap, AdvancedMarkerElement, LatLngBounds } = bundle;
-      LatLngBoundsCtor = LatLngBounds;
-      stage.replaceChildren(canvas);
-      if (boundarySource) boundarySource.hidden = true;
-
-      gmap = new GoogleMap(canvas, {
-        center: HK_CENTER,
-        zoom: 10.6,
-        mapId: 'DEMO_MAP_ID',
-        mapTypeId: 'roadmap',
-        mapTypeControl: true,
-        cameraControl: false,
-        zoomControl: true,
-        streetViewControl: true,
-        fullscreenControl: true,
-        gestureHandling: 'greedy',
-        clickableIcons: false,
-        restriction: {
-          latLngBounds: HK_MAX_BOUNDS,
-          strictBounds: false,
-        },
-      });
-
-      for (const point of [...points].sort((a, b) => a.count - b.count)) {
-        const [centre] = point.entries;
-        const countLabel = point.count ? `${format(point.count)} 則待領養檔案` : '暫無對應檔案';
-        const baseZ = point.count ? 100 + point.count : 10;
-
-        let lastActivateAt = 0;
-        const activate = event => {
-          event?.stopPropagation?.();
-          const now = Date.now();
-          if (now - lastActivateAt < 150) return;
-          lastActivateAt = now;
-          onCentre(point.id);
-        };
-
-        const pin = makePin(point, activate);
-
-        const marker = new AdvancedMarkerElement({
-          map: gmap,
-          position: { lat: centre.latitude, lng: centre.longitude },
-          title: `${point.name}，${countLabel}`,
-          zIndex: baseZ,
-        });
-        marker.append(pin);
-        marker.addEventListener('click', activate);
-
-        pinButtons.set(point.id, pin);
-        markerInstances.set(point.id, { marker, baseZ });
-      }
-
-      syncMarkersSelection(selected);
-      if (focusSelection) focusSelectedPoint(selected);
-      else if (!example) fitAllPoints();
-    })
-    .catch(useStreetMap)
-    .finally(() => clearTimeout(fallbackTimer));
-
   function showCentre(id) {
     const centre = centres.find(item => item.id === id);
     const group = shared.get(id);
@@ -456,14 +289,14 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings, o
     if (group) {
       card.hidden = false;
       const top = node('div', 'mi-centre-card-top');
-      top.append(node('h4', '', group.shortName || group.name), button('mi-centre-clear', '收起', () => onCentre('')));
+      top.append(node('h4', '', group.shortName || group.name), button('mi-centre-clear', '收起', () => changeSelection('')));
       card.append(top);
       const first = group.entries[0];
       const metaParts = [first?.district, first?.address].filter(Boolean).join(' · ');
       if (metaParts) card.append(node('p', '', metaParts));
       const sublist = node('div', 'mi-centre-sublist');
       for (const entry of group.entries) {
-        sublist.append(button('mi-centre-subbtn', `${entry.short_name || entry.name}（${format(entry.count)} 則）`, () => onCentre(entry.id)));
+        sublist.append(button('mi-centre-subbtn', `${entry.short_name || entry.name}（${format(entry.count)} 則）`, () => chooseCentre(entry.id)));
       }
       card.append(sublist);
       return;
@@ -483,7 +316,7 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings, o
       card.append(photo);
     }
     const top = node('div', 'mi-centre-card-top');
-    top.append(node('h4', '', centre.short_name || centre.name), button('mi-centre-clear', '收起', () => onCentre('')));
+    top.append(node('h4', '', centre.short_name || centre.name), button('mi-centre-clear', '收起', () => changeSelection('')));
     card.append(top);
     const metaParts = [centre.district, centre.address].filter(Boolean).join(' · ');
     if (metaParts) card.append(node('p', '', metaParts));
@@ -519,44 +352,17 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings, o
     if (links.childElementCount) card.append(links);
   }
 
-  function update(id, { animate = true } = {}) {
-    const changed = selected !== id;
-    selected = id;
-    choices.value = id;
-    stage.classList.toggle('has-selection', Boolean(id));
-    resetMapBtn.hidden = !id;
-    syncMarkersSelection(id);
-    showCentre(id);
-    if (changed) {
-      focusSelection = Boolean(id);
-      if (id) {
-        focusSelectedPoint(id);
-        if (animate && !card.hidden) {
-          requestAnimationFrame(() => {
-            card.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
-          });
-        }
-      } else {
-        fitAllPoints();
-      }
-    }
-  }
-
-  function destroy() {
-    destroyed = true;
-    clearTimeout(fallbackTimer);
-    window.removeEventListener('adoption-maps-unavailable', useStreetMap);
-    street?.destroy();
-    clearGoogle();
-  }
-
-  function resize() {
-    street?.resize?.();
-    if (gmap) window.google?.maps?.event?.trigger?.(gmap, 'resize');
-  }
-
-  update(initialCentre, { animate: false });
-  return { block, initialCentre, update, shared, resize, destroy };
+  updateChoices();
+  choices.value = selected;
+  resetMapBtn.hidden = !selected;
+  showCentre(selected);
+  loadDistricts();
+  useStreetMap();
+  return {
+    block, initialCentre, shared,
+    resize() { map?.resize(); },
+    destroy() { destroyed = true; map?.destroy(); },
+  };
 }
 
 function takeawayBanner(kicker, lead, sub = '', icon = '') {
@@ -956,7 +762,7 @@ function waitShowcase(outliers, species, onSelect, onStory) {
   }};
 }
 
-function scatterChart(waiting, openProfile, api, currentSpecies) {
+function renderScatterChart(root, waiting, openProfile, api, currentSpecies) {
   const points = (waiting.points || []).filter(
     item => item.id && supportedDuration(item.wait_days) && ['young', 'adult', 'senior'].includes(item.age_band),
   );
@@ -969,19 +775,19 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
       node('p', '', '散點圖需要可核對的起算時間及年齡組別。可切換物種或機構查看其他檔案。'),
     );
     block.append(notice);
-    return block;
+    root.append(block);
+    return;
   }
 
   const outliers = points.filter(item => item.is_outlier);
   const marks = new Map();
-  const width = 344;
-  const height = 304;
-  const top = 18;
-  const bottom = 262;
-  const left = 58;
-  const right = 334;
-  const plotW = right - left;
-  const laneW = plotW / AGE_BAND_COLUMNS.length;
+  const laneW = 176;
+  const left = 6;
+  const right = left + AGE_BAND_COLUMNS.length * laneW;
+  const width = right + left;
+  const height = 264;
+  const top = 20;
+  const bottom = height - 14;
 
   const step = rawMax > 1000 ? 400 : rawMax > 500 ? 200 : rawMax > 200 ? 100 : 50;
   const maxDays = Math.max(step * 2, Math.ceil(rawMax / step) * step);
@@ -1021,6 +827,16 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
   }
 
   const wrap = node('div', 'mi-scatter-wrap');
+  const viewport = node('div', 'mi-scatter-viewport');
+  viewport.tabIndex = 0;
+  viewport.setAttribute('role', 'region');
+  viewport.setAttribute('aria-label', '等待圖，可左右捲動及縮放');
+  const dayAxis = node('div', 'mi-scatter-y-axis');
+  const ageAxis = node('div', 'mi-scatter-x-axis');
+  const dayTicks = drawing('svg', {width: 54, height, 'aria-hidden': true});
+  const ageTicks = drawing('svg', {width, height: 38, 'aria-hidden': true});
+  dayAxis.append(dayTicks);
+  ageAxis.append(ageTicks);
   const tooltip = node('div', 'mi-scatter-tooltip');
   tooltip.hidden = true;
   tooltip.setAttribute('role', 'status');
@@ -1044,16 +860,18 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
     }),
   );
 
-  // Horizontal gridlines & Y-axis ticks
+  // Keep both axes in view while the plot moves beneath them.
+  const axisRows = [];
+  const axisBands = [];
   const tickCount = Math.round(maxDays / step);
   for (let i = 0; i <= tickCount; i++) {
     const val = i * step;
     const y = yScale(val);
-    const tick = drawing('text', {x: left - 6, y: y + (val ? -1 : 4), 'text-anchor': 'end'}, format(val));
+    const tick = drawing('text', {x: 47, y: val ? -1 : 4, 'text-anchor': 'end'}, format(val));
     if (val) {
       const years = val / 365.25;
       const elapsed = years >= 3 ? `${Math.floor(years)}年+` : years >= 1 ? `約${Math.round(years)}年` : `約${Math.round(val / 30.44)}月`;
-      tick.append(drawing('tspan', {x: left - 6, dy: 13.5}, `(${elapsed})`));
+      tick.append(drawing('tspan', {x: 47, dy: 13.5}, `(${elapsed})`));
     }
     graph.append(
       drawing('line', {
@@ -1063,43 +881,54 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
         y2: y,
         class: i === 0 ? 'mi-scatter-axis' : 'mi-scatter-grid',
       }),
-      tick,
     );
+    dayTicks.append(tick);
+    axisRows.push({tick, y});
   }
-  graph.append(drawing('line', { x1: left, x2: left, y1: top, y2: bottom, class: 'mi-scatter-axis' }));
+  const axisLine = drawing('line', {x1: 53, x2: 53, class: 'mi-scatter-axis'});
+  dayTicks.append(axisLine);
 
   const sortedDays = points.map(item => item.wait_days).sort((a, b) => a - b);
   const middle = Math.floor(sortedDays.length / 2);
   const median = sortedDays.length % 2 ? sortedDays[middle] : (sortedDays[middle - 1] + sortedDays[middle]) / 2;
   graph.append(
     drawing('line', {x1: left, x2: right, y1: yScale(median), y2: yScale(median), class: 'mi-scatter-median'}),
-    drawing('line', {x1: left, x2: left + 18, y1: 12, y2: 12, class: 'mi-scatter-median'}),
-    drawing('text', {x: left + 22, y: 16, class: 'mi-scatter-median-label'}, `中位數 ${format(median)} 天`),
   );
 
   // X-axis age band labels
   for (const [idx, col] of AGE_BAND_COLUMNS.entries()) {
     const cx = left + laneW * (idx + 0.5);
-    graph.append(
-      drawing('text', { x: cx, y: bottom + 17, 'text-anchor': 'middle', class: 'mi-scatter-xlabel' }, col.label),
-      drawing('text', { x: cx, y: bottom + 31, 'text-anchor': 'middle', class: 'mi-scatter-xsub' }, col.sub),
+    const label = drawing('g', {});
+    label.append(
+      drawing('text', {x: 0, y: 15, 'text-anchor': 'middle', class: 'mi-scatter-xlabel'}, col.label),
+      drawing('text', {x: 0, y: 31, 'text-anchor': 'middle', class: 'mi-scatter-xsub'}, col.sub),
     );
+    ageTicks.append(label);
+    axisBands.push({label, cx, halfLabel: col.sub.length * 6 + 4});
   }
 
-  let pinned = null;
-  function showTip(entry) {
-    const { item, x, y } = entry;
-    tooltip.textContent = `${item.name} · ${elapsedLabel(item)}`;
-    const pctX = Math.max(18, Math.min(82, (x / width) * 100));
-    const pctY = (y / height) * 100;
-    tooltip.style.left = `${pctX}%`;
-    tooltip.style.top = `${pctY}%`;
+  let scale = 1, pinned = null, tip = null;
+  function positionTip() {
+    tooltip.hidden = true;
+    if (!tip || !viewport.clientWidth) return;
+    const x = tip.x * scale - viewport.scrollLeft;
+    const y = tip.y * scale - viewport.scrollTop;
+    if (x < 0 || x > viewport.clientWidth || y < 0 || y > viewport.clientHeight) return;
     tooltip.hidden = false;
+    const half = tooltip.offsetWidth / 2;
+    const center = Math.max(half, Math.min(wrap.clientWidth - half, viewport.offsetLeft + x));
+    tooltip.style.left = `${center}px`;
+    tooltip.style.top = `${y < tooltip.offsetHeight + 12 ? y + tooltip.offsetHeight + 22 : y}px`;
+  }
+  function showTip(entry) {
+    tip = entry;
+    tooltip.textContent = `${entry.item.name} · ${elapsedLabel(entry.item)}`;
+    positionTip();
   }
   function hideTip(force = false) {
     if (force) pinned = null;
     if (pinned) showTip(pinned);
-    else tooltip.hidden = true;
+    else { tip = null; tooltip.hidden = true; }
   }
 
   function highlight(entry, {scroll = null, showTooltip = false} = {}) {
@@ -1193,37 +1022,102 @@ function scatterChart(waiting, openProfile, api, currentSpecies) {
     graph.append(mark);
   }
 
-  // Mobile browsers can move a touch-generated click to the centre of a
-  // neighbouring button. The pointer's original contact coordinates stay exact.
-  let touchHit;
-  graph.addEventListener('pointerdown', () => { touchHit = undefined; });
-  graph.addEventListener('pointerup', event => {
-    if (event.isPrimary && event.pointerType === 'touch') {
-      touchHit = document.elementFromPoint(event.clientX, event.clientY)?.closest('.mi-scatter-dot') || null;
+  const tools = node('div', 'mi-scatter-tools');
+  const zoomControls = node('div', 'mi-scatter-zoom');
+  zoomControls.setAttribute('role', 'group');
+  zoomControls.setAttribute('aria-label', '等待圖縮放');
+  const smaller = button('mi-scatter-step', '−', () => gestures.zoomBy(1 / 1.25));
+  const larger = button('mi-scatter-step', '＋', () => gestures.zoomBy(1.25));
+  const reset = button('mi-scatter-reset', '100%', () => gestures.reset());
+  smaller.setAttribute('aria-label', '縮小等待圖');
+  larger.setAttribute('aria-label', '放大等待圖');
+  reset.title = '還原圖表比例';
+  zoomControls.append(smaller, reset, larger);
+  tools.append(node('span', 'mi-scatter-guide', '左右滑動 · 雙指縮放'), zoomControls);
+
+  function resizePlot(value) {
+    scale = value;
+    graph.style.width = `${width * scale}px`;
+    graph.style.height = `${height * scale}px`;
+    // At high magnification the plot can pan vertically within its original height.
+    wrap.style.setProperty('--scatter-height', `${height * Math.min(scale, 1)}px`);
+    dayTicks.setAttribute('height', height * scale);
+    ageTicks.setAttribute('width', width * scale);
+    axisLine.setAttribute('y1', top * scale);
+    axisLine.setAttribute('y2', bottom * scale);
+    for (const {tick, y} of axisRows) {
+      const baseline = Math.max(16, Math.min(height * scale - 10, y * scale));
+      tick.setAttribute('transform', `translate(0 ${baseline})`);
+      tick.querySelector('tspan')?.setAttribute('visibility',
+        (bottom - top) * scale / tickCount >= 30 ? 'visible' : 'hidden');
     }
+    reset.textContent = `${Math.round(scale * 100)}%`;
+    reset.setAttribute('aria-label', `目前 ${reset.textContent}，還原圖表比例`);
+    smaller.disabled = scale <= MIN_SCATTER_SCALE;
+    larger.disabled = scale >= MAX_SCATTER_SCALE;
+  }
+  function syncView() {
+    dayTicks.style.transform = `translateY(${-viewport.scrollTop}px)`;
+    const start = viewport.scrollLeft;
+    ageTicks.style.transform = `translateX(${-start}px)`;
+    for (const {label, cx, halfLabel} of axisBands) {
+      const first = Math.max(start, (cx - laneW / 2) * scale);
+      const last = Math.min(start + viewport.clientWidth, (cx + laneW / 2) * scale);
+      // A partially visible age band still gets a complete caption if it fits.
+      const visible = last - first >= 2 * halfLabel;
+      label.setAttribute('visibility', visible ? 'visible' : 'hidden');
+      const anchor = visible ? Math.max(first + halfLabel, Math.min(cx * scale, last - halfLabel)) : cx * scale;
+      label.setAttribute('transform', `translate(${anchor} 0)`);
+    }
+    if (tip) positionTip();
+  }
+  const gestures = bindScatterViewport(viewport, {
+    onScale: resizePlot,
+    onViewChange: syncView,
+    onTap(event, target) {
+      const mark = target?.closest('.mi-scatter-dot');
+      const entry = entriesByMark.get(mark);
+      if (!entry) return hideTip(true);
+      mark.focus({preventScroll: true});
+      activate(entry);
+    },
   });
-  graph.addEventListener('click', event => {
-    const mark = event.detail && touchHit !== undefined ? touchHit : event.target.closest('.mi-scatter-dot');
-    touchHit = undefined;
-    const entry = entriesByMark.get(mark);
-    if (!entry) return hideTip(true);
-    mark.focus({preventScroll: true});
-    activate(entry);
-  });
-  wrap.append(graph, tooltip);
+  viewport.append(graph);
+  wrap.append(dayAxis, viewport, ageAxis, tooltip);
+  resizePlot(1);
+
   const byId = new Map(positioned.map(entry => [entry.item.id, entry]));
-  const selectCard = (id, scroll = null) => highlight(byId.get(id), {scroll});
+  function selectCard(id, scroll = null) {
+    const entry = byId.get(id);
+    if (!entry) return;
+    highlight(entry, {scroll});
+    // Moving the animal rail also brings an off-screen point into view.
+    const x = entry.x * scale, y = entry.y * scale;
+    const margin = entry.radius * scale + 4;
+    if (x < viewport.scrollLeft + margin || x > viewport.scrollLeft + viewport.clientWidth - margin) {
+      viewport.scrollLeft = x - viewport.clientWidth / 2;
+    }
+    if (y < viewport.scrollTop + margin || y > viewport.scrollTop + viewport.clientHeight - margin) {
+      viewport.scrollTop = y - viewport.clientHeight / 2;
+    }
+    syncView();
+  }
   const showcase = waitShowcase(outliers, currentSpecies, selectCard, item => {
     hideTip(true);
     selectCard(item.id);
     openStorySheet(item, openProfile, api);
   });
-  const legend = node('p', 'mi-scatter-legend', outliers.length
-    ? `紅點頭像＝等最久前 ${outliers.length} 名 · 輕點圖中任一圓點認識牠`
-    : '輕點圖中任一圓點認識牠');
-  block.append(legend, wrap, showcase.section);
-  selectCard((outliers[0] || points[0]).id);
-  return block;
+  const legend = node('div', 'mi-scatter-key');
+  if (outliers.length) legend.append(node('span', 'mi-scatter-legend', `等候最久前 ${outliers.length} 名`));
+  legend.append(node('span', 'mi-scatter-median-label', `中位數 ${format(median)} 天`));
+  block.append(legend, wrap, tools, showcase.section);
+  root.append(block);
+  const first = byId.get((outliers[0] || points[0]).id);
+  viewport.scrollLeft = first.x - viewport.clientWidth / 2;
+  selectCard(first.item.id);
+  const observer = new ResizeObserver(syncView);
+  observer.observe(viewport);
+  return observer;
 }
 
 const flowColumns = new Map([[0,0],[1,1],[2,2],['0',0],['1',1],['2',2],['start',0],['breed',1],['end',2]]);
@@ -1369,7 +1263,7 @@ function featuredCaseEntry(story, openProfile) {
   return card;
 }
 
-function flowChart(flow, waiting, priorBreed, onBreed, openProfile, species, organisation) {
+function flowChart(flow, waiting, priorBreed, onBreed, openProfile, species, organisation, focusState) {
   const block = panel('一個月後，牠們去了哪裡？');
   const rawNodes = new Map((flow.nodes || []).filter(item => item.id && item.label && flowColumns.has(item.column))
     .map(item => [item.id, {...item, column: flowColumns.get(item.column)}]));
@@ -1429,7 +1323,12 @@ function flowChart(flow, waiting, priorBreed, onBreed, openProfile, species, org
       previous?.focus({preventScroll: true});
     });
     detail.append(reading, reset);
-    let selected = levels[1].find(item => item.id === 'breed:mixed') || levels[1][0] || null;
+    const example = levels[1].find(item => item.id === 'breed:mixed') ||
+      levels[1].reduce((best, item) => !best || item.amount > best.amount ? item : best, null);
+    const scope = [species, organisation, breed].join('/');
+    const previousKey = focusState.scope === scope ? focusState.key : undefined;
+    let selected = focusState.key === null ? null :
+      items.find(item => item.id === previousKey) || paths.find(path => path.ids.join('/') === previousKey) || example;
     let preview = null;
     const nodes = new Map(), ribbons = new Map();
 
@@ -1441,6 +1340,8 @@ function flowChart(flow, waiting, priorBreed, onBreed, openProfile, species, org
 
     function choose(item) {
       selected = selected === item ? null : item;
+      focusState.scope = scope;
+      focusState.key = selected?.id ?? selected?.ids.join('/') ?? null;
       preview = null;
       update();
     }
@@ -1772,7 +1673,7 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
   filters.setAttribute('role','group');
   filters.setAttribute('aria-label','按物種篩選');
   const orgSpace = node('div','mi-org');
-  const trendSource = node('p', 'mi-trend-source', '統計口徑：香港拯救貓狗協會公開月報');
+  const trendSource = node('p', 'mi-trend-source', '統計來源：香港拯救貓狗協會公開月報');
   const content = node('div','mi-content');
   const statusPane = node('div','mi-pane-status');
   statusPane.hidden = true;
@@ -1791,11 +1692,13 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
 
   let current = 'map', species = '', organisation = '', centre = '', age = '', month = '', breed = '', request = 0;
   let activeMap = null, activeMapKey = '';
+  let scatterResize = null;
   let mapExampleDismissed = false;
   const resources = new Map();
   const options = new Map();
   const speciesButtons = new Map();
   const researchTabs = new Set(['outliers','flow']);
+  const flowFocus = {};
   const TAB_DEFS = [
     ['map','中心地圖','地圖',ICONS.pin],
     ['outliers','異常等待','等待',ICONS.clock],
@@ -1893,6 +1796,8 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
   }
 
   function draw(data) {
+    scatterResize?.disconnect();
+    scatterResize = null;
     orgSpace.replaceChildren(select('mi-select','按機構篩選',
       [['','全部機構'],...(data.organisations || []).map(item => [item.id,item.name])],organisation,value => {
         organisation = value;
@@ -1915,13 +1820,10 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
       clearActiveMap();
       const summary = node('div','mi-summary');
       const centres = data.centres || [];
-      const showEmptyCentres = organisation && data.total === 0;
-      const centreCount = species
-        ? centres.filter(c => finite(c.longitude) && finite(c.latitude) && (c.count > 0 || showEmptyCentres)).length
-        : data.map_coverage?.mapped_centres ?? centres.length;
+      const centreCount = centres.filter(c => finite(c.longitude) && finite(c.latitude)).length;
       summary.append(
         stat('待領養動物', data.total),
-        stat('目前共有收容所', centreCount),
+        stat('已定位領養中心', centreCount),
       );
       const sample = node('section','mi-samples');
       let map;
@@ -1948,11 +1850,10 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
         sample.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
         sample.querySelector('h4')?.focus({preventScroll:true});
       };
-      map = centreMap(data, centre, id => {
-        centre = centre === id ? '' : id;
-        mapExampleDismissed = !centre;
-        map.update(centre);
-        updateMapSample();
+      map = centreMap(data, centre, (id, changed) => {
+        centre = id;
+        mapExampleDismissed = !id;
+        if (changed) updateMapSample();
       }, api, species, viewListings, !mapExampleDismissed);
       centre = map.initialCentre;
       activeMap = map;
@@ -1968,10 +1869,12 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
 
     if (researchTabs.has(current)) {
       const waiting = data.waiting || {}, flow = data.flow || {};
-      const chart = current === 'outliers'
-        ? scatterChart(waiting, openProfile, api, species)
-        : flowChart(flow,waiting,breed,value => { breed = value; },openProfile, species, organisation);
-      chartPane.append(chart.querySelector('.mi-scatter-wrap, .mi-flow-controls') ? withChartFullscreen(chart) : chart);
+      if (current === 'outliers') {
+        scatterResize = renderScatterChart(chartPane, waiting, openProfile, api, species);
+      } else {
+        const chart = flowChart(flow,waiting,breed,value => { breed = value; },openProfile, species, organisation, flowFocus);
+        chartPane.append(chart.querySelector('.mi-flow-controls') ? withChartFullscreen(chart) : chart);
+      }
       return;
     }
     if (current === 'trend') {
@@ -2050,6 +1953,7 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
     // Ordinary tab switches within the dashboard preserve the user's filters.
     const resetFilters = hasSpecies && (nextSpecies !== species || organisation || centre || age || breed);
     if (!initial && nextTab === current && !resetFilters) return;
+    if (!initial) root.querySelector('.mi-fullscreen-dialog[open]')?.close();
     if (resetFilters) {
       if (nextSpecies !== species || organisation || centre) clearActiveMap();
       species = nextSpecies;
@@ -2063,6 +1967,6 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
   return {
     setRoute,
     showMap() { setRoute({tab: 'map'}); },
-    destroy() { request++; clearActiveMap(); resources.clear(); },
+    destroy() { request++; scatterResize?.disconnect(); clearActiveMap(); resources.clear(); },
   };
 }

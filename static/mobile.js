@@ -1,7 +1,7 @@
-import { ASSET_VERSION, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=41.0.1';
-import { createAccount } from './account.js?v=41.0.1';
-import { ICONS } from './icons.js?v=41.0.1';
-import { mountArticles, openGuide } from './learn.js?v=41.0.1';
+import { ASSET_QUERY, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, previewPhotoUrl } from './dom.js?v=41.0&rev=3';
+import { createAccount } from './account.js?v=41.0&rev=3';
+import { ICONS } from './icons.js?v=41.0&rev=3';
+import { mountArticles, openGuide } from './learn.js?v=41.0&rev=3';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;
@@ -19,7 +19,7 @@ let gatedSession = isTestTunnel;
 function loadModule(path) {
   let pendingModule = modulePromises.get(path);
   if (!pendingModule) {
-    pendingModule = import(`${path}?v=${ASSET_VERSION}`).catch(error => {
+    pendingModule = import(`${path}?${ASSET_QUERY}`).catch(error => {
       modulePromises.delete(path);
       throw error;
     });
@@ -306,6 +306,12 @@ function refreshAccount(user, previousId) {
   if (previousId && previousId !== user?.id) {
     clearSwipeSession();
     if (screen === 'discover') ensureDiscover(latestDiscoverRoute);
+  }
+  const countBadge = byId('header-count');
+  if (countBadge) {
+    const count = favorites().length;
+    countBadge.textContent = count ? count.toLocaleString('zh-HK') : '';
+    countBadge.hidden = count === 0;
   }
   updateGreeting();
   refreshSaved();
@@ -905,7 +911,7 @@ function navigate(event) {
 
   const content = byId('app-content');
   if (screen === 'insights') {
-    byId('insights').querySelector('.mi-chart-dialog[open]')?.close();
+    byId('insights').querySelector('.mi-fullscreen-dialog[open]')?.close();
   }
   if (screen) scrollPositions.set(screen, content.scrollTop);
   screen = next;
@@ -972,7 +978,28 @@ navigate();
 account.load().catch(() => {});
 
 if ('serviceWorker' in navigator && !gatedSession) {
-  const registerSw = () => navigator.serviceWorker.register('/sw.js').catch(() => {});
+  const workers = navigator.serviceWorker;
+  let pendingResources;
+  function reportInitialResources() {
+    if (gatedSession || !workers.controller) return;
+    const claimedAt = performance.now();
+    // A deep-link import can start before claim and finish afterwards.
+    const report = entries => {
+      if (gatedSession) return;
+      const paths = entries.filter(entry => entry.startTime <= claimedAt && entry.name.startsWith(location.origin + '/static/'))
+        .map(entry => entry.name.slice(location.origin.length));
+      if (paths.length) workers.controller?.postMessage({ type: 'cache-visited-static', paths });
+    };
+    pendingResources?.disconnect();
+    if (window.PerformanceObserver) {
+      pendingResources = new PerformanceObserver(list => report(list.getEntries()));
+      pendingResources.observe({entryTypes: ['resource']});
+    }
+    report(performance.getEntriesByType('resource'));
+  }
+  workers.addEventListener('controllerchange', reportInitialResources);
+  if (workers.controller && !performance.getEntriesByType('navigation')[0]?.workerStart) reportInitialResources();
+  const registerSw = () => { if (!gatedSession) workers.register('/sw.js').catch(() => {}); };
   if (document.readyState === 'complete') registerSw();
   else window.addEventListener('load', registerSw, { once: true });
 }

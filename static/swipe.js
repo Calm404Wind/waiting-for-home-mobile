@@ -1,6 +1,6 @@
-import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=41.0.1';
-import { ICONS } from './icons.js?v=41.0.1';
-import { elapsedLabel } from './wait-labels.js?v=41.0.1';
+import { createPetLoader, el, embeddedCover, ensureStylesheet, iconPill, makeButton, previewPhotoUrl, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY } from './dom.js?v=41.0&rev=3';
+import { ICONS } from './icons.js?v=41.0&rev=3';
+import { elapsedLabel } from './wait-labels.js?v=41.0&rev=3';
 
 const SPECIES = [['', '全部'], ['cat', '貓咪'], ['dog', '狗狗']];
 const STORY_AFTER_PETS = 8;
