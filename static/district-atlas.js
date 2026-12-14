@@ -1,6 +1,6 @@
-import { districtLabels, districtName, placeDistrictLabels } from './map-geography.js?v=43.3&rev=2';
-import { hongKongLand } from './hk-land.js?v=43.3&rev=2';
-import { regionOf } from './map-regions.js?v=43.3&rev=2';
+import { districtLabels, districtName, placeDistrictLabels } from './map-geography.js?v=43.4&rev=1';
+import { hongKongLand } from './hk-land.js?v=43.4&rev=1';
+import { regionOf } from './map-regions.js?v=43.4&rev=1';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const hkExtent = [113.81, 22.13, 114.51, 22.58];

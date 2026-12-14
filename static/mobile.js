@@ -1,8 +1,8 @@
-import { ASSET_QUERY, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, petSymbol, previewPhotoUrl } from './dom.js?v=43.3&rev=2';
-import { createAccount } from './account.js?v=43.3&rev=2';
-import { ICONS } from './icons.js?v=43.3&rev=2';
-import { mountArticles, openGuide } from './learn.js?v=43.3&rev=2';
-import { changeScreen, leaveTracks, motionEnabled, play, revealTotals, stopMotion } from './motion.js?v=43.3&rev=2';
+import { ASSET_QUERY, SWIPE_PAGE_SIZE, SWIPE_VIEW_MODE_KEY, createPetLoader, el, embeddedCover, ensureStylesheet, petSymbol, previewPhotoUrl } from './dom.js?v=43.4&rev=1';
+import { createAccount } from './account.js?v=43.4&rev=1';
+import { ICONS } from './icons.js?v=43.4&rev=1';
+import { mountArticles, openGuide } from './learn.js?v=43.4&rev=1';
+import { changeScreen, leaveTracks, motionEnabled, play, revealTotals, stopMotion } from './motion.js?v=43.4&rev=1';
 
 const SNAPSHOT_CACHE_LIMIT = 200;
 const SNAPSHOT_CACHE_MS = 5 * 60 * 1000;

@@ -1,6 +1,6 @@
-import { ASSET_QUERY, el as makeElement, ensureStylesheet } from './dom.js?v=43.3&rev=2';
-import { ICONS } from './icons.js?v=43.3&rev=2';
-import { dismissSheet } from './motion.js?v=43.3&rev=2';
+import { ASSET_QUERY, el as makeElement, ensureStylesheet } from './dom.js?v=43.4&rev=1';
+import { ICONS } from './icons.js?v=43.4&rev=1';
+import { dismissSheet } from './motion.js?v=43.4&rev=1';
 
 let qrModulePromise = null;
 function loadQrCode() {

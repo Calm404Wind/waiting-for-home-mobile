@@ -362,6 +362,36 @@ class BackendOptimizationsTest(unittest.TestCase):
         self.assertEqual(self.catalogue.detail('gallery_dog')['name'], '名稱未公佈')
         self.assertEqual(self.fake_db.observations.find_one({'_id': 'album'})['name'], filename)
 
+    def test_dashboard_options_count_centres_without_listings_and_only_known_listed_ages(self):
+        # Two centres share one point. A missing or invalid location does not count.
+        centre = self.fake_db.centres.docs[0]
+        for ident in ('shared', 'invalid', 'missing'):
+            self.fake_db.centres.insert_one(dict(centre, _id=ident, organisation_id='kirstens_zoo'))
+        (self.data_dir / 'centre_coordinates.json').write_text(
+            '{"centre_wanchai":{"longitude":114.18,"latitude":22.28},'
+            '"shared":{"longitude":114.18,"latitude":22.28},"invalid":{"longitude":114.18,"latitude":99}}',
+            encoding='utf-8')
+        hero, cat, dog = self.fake_db.observations.docs
+        self.fake_db.listings.docs[1]['group_kind'] = 'pair'
+        self.fake_db.observations.insert_one(dict(dog, _id='no_age', age_range_years={}))
+        self.fake_db.observations.insert_one(dict(dog, _id='adopted', adoption_status='adopted'))
+        self.fake_db.observations.insert_one(dict(hero, _id='unclassified', species='unknown'))
+
+        selected = self.catalogue.dashboard('dog', 'kirstens_zoo', include_districts=False)
+        self.assertEqual(selected['total'], 0)
+        self.assertEqual(selected['map_coverage']['mapped_centres'], 1)
+        self.assertEqual({org['id']: (org['mapped_centre_count'], org['known_age_count'], org['listed_count'])
+                          for org in selected['organisations']},
+                         {'kirstens_zoo': (1, 0, 0), 'spca': (1, 1, 2)})
+        calls = self.fake_db.observations.find_calls, self.fake_db.centres.find_calls
+        cats = self.catalogue.dashboard_organisations('cat')
+        self.assertEqual({org['id']: org['known_age_count'] for org in cats}, {'kirstens_zoo': 1, 'spca': 0})
+        self.assertEqual((self.fake_db.observations.find_calls, self.fake_db.centres.find_calls), calls)
+        full = self.catalogue.dashboard('', '', include_districts=False)
+        self.assertEqual(sum(org['mapped_centre_count'] for org in full['organisations']), 2)
+        self.assertEqual(full['map_coverage']['map_points'], 1)
+        self.assertEqual(sum(org['known_age_count'] for org in full['organisations']), 2)
+
     def test_listing_editions_are_opt_in_filtered_and_cached_separately(self):
         from . import server
         self.fake_db.releases.insert_one(dict(_id='oct', catalogue_as_of='2026-10-20', run_ids=['oct', 'carried']))

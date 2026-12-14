@@ -128,6 +128,12 @@ def date_label(raw, fallback):
     return fallback
 
 
+def has_coordinates(centre):
+    lng, lat = centre.get('longitude'), centre.get('latitude')
+    return (type(lng) in (int, float) and -180 <= lng <= 180
+            and type(lat) in (int, float) and -90 <= lat <= 90)
+
+
 def age_value(obs, listing):
     if listing.get('group_kind') in {'group_or_pair', 'pair'}:
         return 'group', '成對／多隻'
@@ -347,19 +353,25 @@ class Catalogue:
             card['preview_data_url'] = primary[0]['preview_data_url']
         return card
 
-    def _age_band_ids(self, release):
+    def _age_index(self, release):
         def build(rel):
             projection = {'_id': 1, 'listing_id': 1, 'snapshot_date': 1, 'age_range_years': 1,
+                          'organisation_id': 1, 'species': 1, 'adoption_status': 1,
                           'birth_date_evidence': 1, 'source_values_raw.age_raw': 1}
             predicate = self.query_filter(rel, status='all', species={'$in': ARCHIVE_SPECIES})
             rows = list(self.db.observations.find(predicate, projection))
             listing_ids = list({row['listing_id'] for row in rows})
             listings = {row['_id']: row for row in self.db.listings.find({'_id': {'$in': listing_ids}}, {'group_kind': 1})}
             by_band = defaultdict(list)
+            known = Counter()
             for obs in rows:
                 band, _ = age_value(obs, listings.get(obs['listing_id'], {}))
                 by_band[band].append(obs['_id'])
-            return dict(by_band)
+                if (band in {'young', 'adult', 'senior'} and obs['adoption_status'] == 'listed'
+                        and obs['species'] in SPECIES):
+                    known[obs['species'], obs['organisation_id']] += 1
+                    known['', obs['organisation_id']] += 1
+            return dict(by_band), known
 
         return self.snapshot_memo(('age_bands',), build, depends_on_photos=False, release=release)
 
@@ -423,8 +435,8 @@ class Catalogue:
             docs = docs[offset:offset + page_size]
         else:
             if age_key:
-                band_ids = self._age_band_ids(release).get(age_key, [])
-                predicate['_id'] = {'$in': band_ids}
+                by_band, _ = self._age_index(release)
+                predicate['_id'] = {'$in': by_band.get(age_key, [])}
             total = self.db.observations.count_documents(predicate)
             cursor = self.db.observations.find(predicate, OBS).sort([('snapshot_date', -1), ('name', 1), ('_id', 1)])
             docs = list(cursor.skip(offset).limit(page_size)) if total else []
@@ -458,6 +470,10 @@ class Catalogue:
         # narrows the chart but must not narrow the counts in its own selector.
         def build(release):
             totals = self._edition_counts(release)
+            _, known = self._age_index(release)
+            coordinates = self.geography('centre_coordinates.json') or {}
+            mapped = Counter(centre['organisation_id'] for centre in self.db.centres.find({}, {'organisation_id': 1})
+                             if has_coordinates(coordinates.get(centre['_id'], {})))
             options = self.organisation_options(release)
             by_species = {}
             for kind in ('', *SPECIES):
@@ -465,7 +481,8 @@ class Catalogue:
                 for org in options:
                     counts = totals.get((kind, org['id']), Counter())
                     by_species[kind].append(dict(org, record_count=counts.total(), listed_count=counts['listed'],
-                                                 unknown_count=counts['unknown']))
+                                                 unknown_count=counts['unknown'], mapped_centre_count=mapped[org['id']],
+                                                 known_age_count=known[kind, org['id']]))
             return by_species
 
         return self.snapshot_memo(('dashboard_organisations',), build, depends_on_photos=False)[species]
@@ -590,7 +607,7 @@ class Catalogue:
                                     organisation_listing_count=by_organisation[centre['organisation_id']],
                                     source_url=http_url(centre['source_url']), photo_url=http_url(coord.get('photo_url')),
                                     coordinate_source_url=http_url(coord.get('map_source_url') or coord.get('source_url'))))
-            mapped = [centre for centre in centres if centre['longitude'] is not None and centre['latitude'] is not None]
+            mapped = [centre for centre in centres if has_coordinates(centre)]
             plotted = sum(centre['count'] for centre in mapped)
             map_coverage = dict(plotted_listings=plotted, mapped_organisations=len({centre['organisation_id'] for centre in mapped}),
                                 mapped_centres=len(mapped),

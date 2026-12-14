@@ -1,9 +1,9 @@
-import { ASSET_QUERY, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, petListMeta, petSymbol, previewPhotoUrl } from './dom.js?v=43.3&rev=2';
-import { ICONS } from './icons.js?v=43.3&rev=2';
-import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=43.3&rev=2';
-import { flowPathCounts, flowSnapshotDates } from './flow-paths.js?v=43.3&rev=2';
-import { REGIONS, regionOf } from './map-regions.js?v=43.3&rev=2';
-import { bindScatterViewport, MIN_SCATTER_SCALE, MAX_SCATTER_SCALE } from './scatter-viewport.js?v=43.3&rev=2';
+import { ASSET_QUERY, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, petListMeta, petSymbol, previewPhotoUrl } from './dom.js?v=43.4&rev=1';
+import { ICONS } from './icons.js?v=43.4&rev=1';
+import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=43.4&rev=1';
+import { flowPathCounts, flowSnapshotDates } from './flow-paths.js?v=43.4&rev=1';
+import { REGIONS, regionOf } from './map-regions.js?v=43.4&rev=1';
+import { bindScatterViewport, MIN_SCATTER_SCALE, MAX_SCATTER_SCALE } from './scatter-viewport.js?v=43.4&rev=1';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const numberFormat = new Intl.NumberFormat('zh-HK');
@@ -59,8 +59,9 @@ function button(className, label, action) {
 function select(className, label, choices, value, change) {
   const element = node('select', className);
   element.setAttribute('aria-label', label);
-  for (const [id, text] of choices) {
+  for (const [id, text, title] of choices) {
     const option = node('option', '', text);
+    if (title) option.title = title;
     option.value = id;
     element.append(option);
   }
@@ -428,19 +429,22 @@ function takeawayBanner(kicker, lead, sub = '', icon = '') {
 }
 
 function ageChart(data, selectedAge, onAge, previousBars) {
-  const block = panel('牠們的餘生，還在等你填滿...');
+  const block = panel('哪個年齡層的待領養動物最多？');
   const rows = node('div','mi-age-list');
   const ages = data.ages || [];
-  const known = ages.filter(item => ['young','adult','senior'].includes(item.key) && finite(item.count) && item.count > 0);
+  const known = ages.filter(item => AGE_BAND_COLUMNS.some(band => band.key === item.key) && finite(item.count) && item.count > 0);
+  const peak = Math.max(0, ...known.map(item => item.count));
+  const leaders = known.filter(item => item.count === peak);
+  const badge = leaders.length > 1 ? '並列最多' : '最多';
   const unknown = ages.find(item => item.key === 'unknown')?.count || 0;
   const grouped = ages.find(item => item.key === 'group')?.count || 0;
   const totalCount = data.total ?? ages.reduce((sum, item) => sum + (item.count || 0), 0);
-  if (known.length) {
-    const topAge = known.reduce((best, item) => item.count > best.count ? item : best, known[0]);
-    const pct = totalCount ? Math.round((topAge.count / totalCount) * 100) : 0;
-    const lead = `在單一年齡組別中，以「${topAge.label}」最多（${format(topAge.count)} 則，佔全部待領養檔案 ${pct}%）`;
-    const sub = grouped ? `${format(grouped)} 則為成對或多隻檔案` : '';
-    block.append(takeawayBanner('你知道嗎？', lead, sub));
+  if (leaders.length) {
+    const names = leaders.map(item => item.label.split(' · ')[0] + '組').join('、');
+    const each = leaders.length > 1 ? '各' : '';
+    const pct = totalCount ? Math.round(peak * 100 / totalCount) : 0;
+    const lead = `${names}${badge}，${each}有 ${format(peak)} 則，${each}佔待領養檔案 ${pct}%。`;
+    block.append(takeawayBanner('', lead, grouped ? `${format(grouped)} 則為成對或多隻檔案` : ''));
   }
   const maximum = Math.max(1,...ages.map(item => item.count || 0));
   const keys = new Map();
@@ -451,9 +455,13 @@ function ageChart(data, selectedAge, onAge, previousBars) {
     bar.setAttribute('aria-pressed',String(age.key === selectedAge));
     const percent = totalCount ? Math.round(age.count * 100 / totalCount) : 0;
     const countLabel = `${format(age.count)} 則（${percent}%）`;
-    bar.setAttribute('aria-label', `${age.label}，${countLabel}`);
+    const isLeader = leaders.includes(age);
+    bar.classList.toggle('is-peak', isLeader);
+    bar.setAttribute('aria-label', `${age.label}，${countLabel}${isLeader ? '，' + badge : ''}`);
     const row = node('span','mi-age-row');
-    row.append(node('span','',age.label),node('strong','',countLabel));
+    const label = node('span', 'mi-age-label', age.label);
+    if (isLeader) label.append(node('span', 'mi-age-badge', badge));
+    row.append(label, node('strong','',countLabel));
     const track = node('span','mi-age-track');
     track.setAttribute('aria-hidden','true');
     const fill = node('i');
@@ -1858,34 +1866,32 @@ function listingSample(root, scope, openProfile, api, filters, onFirstPage) {
   load();
 }
 
-// The directory covers every published status. Chart counts have stricter
-// eligibility rules and must never be used to infer the size of the directory.
-function organisationPicker(organisations, tab, selected, change) {
-  const group = {
-    outliers: ['waiting_count', '可繪圖', '可查看等待圖'],
-    flow: ['flow_count', '可比對', '可查看跨期流向'],
-    age: ['listed_count', '待領養', '有待領養檔案'],
-  }[tab];
-  const key = group?.[0] || 'record_count';
-  const total = organisations.reduce((sum, org) => sum + org[key], 0);
-  const label = group && finite(total) ? `全部機構 · ${format(total)} 則${group[1]}` : '全部機構';
-  const picker = select('mi-select', '按機構篩選', [['', label]], '', change);
-  const available = node('optgroup'), archive = node('optgroup');
-  available.label = group?.[2] || '收錄機構';
-  archive.label = '查閱機構檔案';
-  for (const org of organisations) {
-    if (org.record_count === 0 && !org[key] && org.id !== selected && tab !== 'map') continue;
-    const chart = group && org[key] > 0;
-    const count = chart ? org[key] : org.record_count;
-    const suffix = group && finite(count) && (chart || org.id !== selected)
-      ? `（${format(count)} 則${chart ? '' : '檔案'}）` : '';
-    const option = new Option(org.name + suffix, org.id);
-    if (!group) picker.append(option);
-    else (chart ? available : archive).append(option);
+// All counts are for the selected species. Centres remain visible even when
+// there are no currently listed animals linked to their address.
+const organisationMetrics = {
+  map: ['mapped_centre_count', '個中心'],
+  outliers: ['waiting_count', '則可繪圖'],
+  age: ['known_age_count', '則年齡明確'],
+  flow: ['flow_count', '則可比對'],
+  archive: ['record_count', ''],
+};
+
+function organisationChoices(organisations, scope) {
+  if (scope === 'trend') return [];
+  const [key, unit] = organisationMetrics[scope];
+  const available = organisations.filter(org => org[key] > 0);
+  const total = available.reduce((sum, org) => sum + org[key], 0);
+  const title = unit ? `全部機構 · ${format(total)} ${unit}` : '全部機構';
+  const choices = [['', title]];
+  for (const org of available) {
+    const suffix = unit ? `（${format(org[key])} ${unit}）` : '';
+    // Keep bilingual names readable on narrow screens. The directory retains
+    // the full name, and the option value always uses the original ID.
+    const localName = org.name.match(/\p{Script=Han}{3,}/u)?.[0];
+    const name = scope === 'archive' ? org.name : localName || org.name;
+    choices.push([org.id, name + suffix, org.name]);
   }
-  for (const section of [available, archive]) if (section.childElementCount) picker.append(section);
-  picker.value = selected;
-  return picker;
+  return choices;
 }
 
 function archiveList(root, openProfile, api, species, organisation) {
@@ -1949,29 +1955,6 @@ function archiveList(root, openProfile, api, species, organisation) {
   form.addEventListener('submit', event => { event.preventDefault(); search(); });
   query.addEventListener('input', () => { if (!query.value) search(); });
   search();
-}
-
-function coverageMessage(tab, data, org, species) {
-  if (!org) return '';
-  if (org.record_count === 0 && species) return `這家機構尚未收錄${species === 'cat' ? '貓咪' : '狗狗'}檔案。`;
-  if (tab === 'outliers') {
-    const waiting = data.waiting;
-    if (waiting?.valid_count !== 0) return '';
-    if (waiting.missing_start || waiting.missing_age) {
-      const reasons = [];
-      if (waiting.missing_start) reasons.push(`${format(waiting.missing_start)} 則缺少救援或收容日期`);
-      if (waiting.missing_age) reasons.push(`${format(waiting.missing_age)} 則無法劃分年齡組`);
-      return `待領養檔案中，${reasons.join('，')}，未計入等待圖。`;
-    }
-    if (org.record_count && org.unknown_count === org.record_count) {
-      return '最新名錄的領養狀態待核對，未計入等待圖。';
-    }
-    return '這家機構的收錄檔案均未列為待領養，無法計算等待天數。';
-  }
-  if (tab === 'flow' && data.flow?.included_count === 0) return '兩期官網紀錄中，沒有符合跨期比對條件的刊登。';
-  if (tab === 'age' && data.total === 0) return '這家機構在最新名錄中沒有列為待領養的檔案。';
-  if (tab === 'map' && !data.centres?.length) return '尚未收錄這家機構的實體中心位置。';
-  return '';
 }
 
 export function mountInsights(root, {api, openProfile, initialDashboard, initialRoute = {}, onRouteChange}) {
@@ -2110,11 +2093,25 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
     mapPane.replaceChildren();
   }
 
-  function chooseOrganisation(value) {
+  function setOrganisation(value) {
     organisation = value;
     centre = age = breed = '';
     clearActiveMap();
-    refresh();
+  }
+
+  function displayPicker(choices) {
+    orgSpace.replaceChildren();
+    if (current !== 'trend') {
+      const picker = select('mi-select', '按機構篩選', choices, organisation, value => {
+        setOrganisation(value);
+        refresh();
+      });
+      const toggle = button('mi-archive-toggle', archiveMode ? '返回圖表' : '全部檔案', () => {
+        archiveMode = !archiveMode;
+        refresh();
+      });
+      orgSpace.append(picker, toggle);
+    }
   }
 
   function draw(data, previousBars) {
@@ -2122,37 +2119,12 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
     scatterResize = null;
     statusPane.hidden = true;
     statusPane.replaceChildren();
-    const organisations = data.organisations || [];
-    const org = organisations.find(item => item.id === organisation);
-    const message = current === 'trend' ? '' : coverageMessage(current, data, org, species);
-    orgSpace.replaceChildren(organisationPicker(organisations, archiveMode ? 'archive' : current,
-      organisation, chooseOrganisation));
-    if (!message) {
-      const toggle = button('mi-archive-toggle', archiveMode ? '返回圖表' : '全部檔案', () => {
-        archiveMode = !archiveMode;
-        refresh();
-      });
-      orgSpace.append(toggle);
-    }
-    if (archiveMode || message) {
+    if (archiveMode) {
       clearActiveMap();
       chartPane.replaceChildren();
       mapPane.hidden = current !== 'map';
       chartPane.hidden = !mapPane.hidden;
-      const pane = mapPane.hidden ? chartPane : mapPane;
-      if (message) {
-        const notice = node('section', 'mi-panel mi-coverage');
-        const title = {outliers:'等待圖', flow:'流向圖', map:'地圖', age:'年齡分布'}[current];
-        notice.append(node('p', '', message), button('mi-coverage-reset', `查看全部機構的${title}`, () => {
-          archiveMode = false;
-          chooseOrganisation('');
-        }));
-        if (org?.record_count === 0 && species) {
-          notice.append(button('mi-coverage-reset', '查看此機構全部物種', () => speciesButtons.get('').click()));
-        }
-        pane.append(notice);
-      }
-      if (org?.record_count !== 0) archiveList(pane, openProfile, api, species, organisation);
+      archiveList(mapPane.hidden ? chartPane : mapPane, openProfile, api, species, organisation);
       return;
     }
 
@@ -2188,6 +2160,11 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
         const sampleFilters = {species, organisation_id:organisation};
         if (centre) sampleFilters.centre_id = centre;
         if (organisation && !data.total && !centre) {
+          if (!data.organisations.some(org => org.id === organisation && org.record_count > 0)) {
+            sample.hidden = true;
+            sample.replaceChildren();
+            return;
+          }
           listingSample(sample, '收錄檔案', openProfile, api, {...sampleFilters, status:'all'});
         } else {
           listingSample(sample, active?.short_name || active?.name, openProfile, api, sampleFilters);
@@ -2274,25 +2251,34 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
     const previousBars = bars.length ? new Map([...bars].map(bar =>
       [bar.dataset.ageKey, bar.querySelector('.mi-age-track i').style.getPropertyValue('--mi-bar')])) : null;
     const token = ++request;
-    const filterKey = `${species}/${organisation}`;
-    if (activeMapKey && activeMapKey !== filterKey) {
-      clearActiveMap();
-    }
-    try {
-      const resource = researchTabs.has(current)
-        ? loadResource('/api/research', organisation, {include_filters:true})
-        : loadResource('/api/dashboard', current === 'trend' ? '' : organisation, {include_districts:false});
-      if (resource.value !== undefined) {
-        draw(resource.value, previousBars);
-        return;
-      }
+    const scope = archiveMode ? 'archive' : current;
+    const load = id => researchTabs.has(current)
+      ? loadResource('/api/research', id, {include_filters:true})
+      : loadResource('/api/dashboard', id, {include_districts:false});
+    function showLoading() {
       content.setAttribute('aria-busy','true');
       mapPane.hidden = true;
       chartPane.hidden = true;
       statusPane.hidden = false;
       statusPane.replaceChildren(buildInsightsSkeleton());
-      const value = await resource.pending;
-      if (token === request) draw(value, previousBars);
+    }
+    try {
+      // Validate against the complete selector before requesting a filtered chart.
+      // A late response from another tab must never reset the new selection.
+      const base = load('');
+      if (!base.value) {
+        orgSpace.replaceChildren();
+        showLoading();
+      }
+      const all = base.value ?? await base.pending;
+      if (token !== request) return;
+      const choices = organisationChoices(all.organisations || [], scope);
+      if (organisation && !choices.some(([id]) => id === organisation)) setOrganisation('');
+      displayPicker(choices);
+      const resource = organisation && !archiveMode ? load(organisation) : base;
+      if (!resource.value) showLoading();
+      const data = resource.value ?? await resource.pending;
+      if (token === request) draw(data, previousBars);
     } catch {
       if (token !== request) return;
       mapPane.hidden = true;
