@@ -1,6 +1,6 @@
-import { ASSET_QUERY, el as makeElement, ensureStylesheet } from './dom.js?v=43.2&rev=1';
-import { ICONS } from './icons.js?v=43.2&rev=1';
-import { dismissSheet } from './motion.js?v=43.2&rev=1';
+import { ASSET_QUERY, el as makeElement, ensureStylesheet } from './dom.js?v=43.3&rev=2';
+import { ICONS } from './icons.js?v=43.3&rev=2';
+import { dismissSheet } from './motion.js?v=43.3&rev=2';
 
 let qrModulePromise = null;
 function loadQrCode() {
@@ -340,7 +340,7 @@ function showChecklist(item, official) {
 
 export async function startApplication(item, { requireUser, requireQuestionnaire } = {}) {
   const official = safeUrl(item?.official_action_url) || safeUrl(item?.source_url);
-  if (!official || !['listed', 'foster_option'].includes(item?.status) || !requireUser || !requireQuestionnaire) {
+  if (!official || item?.in_current_catalogue === false || !['listed', 'foster_option'].includes(item?.status) || !requireUser || !requireQuestionnaire) {
     return false;
   }
   if (pendingApplication) return false;

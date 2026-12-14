@@ -12,7 +12,7 @@ from PIL import Image
 
 from . import live_story, research_api
 from .accounts_api import AuthRateLimiter, COOKIE, hash_token, router as accounts_router
-from .catalog import Catalogue, HERO_LISTING, RUNTIME_INDEXES
+from .catalog import Catalogue, HERO_LISTING, RUNTIME_INDEXES, STATUS_LABELS
 
 
 class FakeCursor:
@@ -333,6 +333,130 @@ class BackendOptimizationsTest(unittest.TestCase):
         refreshed = self.catalogue.overview()
         self.assertEqual(refreshed['release_date'], '2026-12-01')
         self.assertGreater(self.fake_db.observations.count_calls, obs_calls_after_first)
+
+    def test_dashboard_counts_all_statuses_by_species_without_changing_listing_filters(self):
+        dog = self.fake_db.observations.docs[2]
+        self.fake_db.organisations.insert_one(dict(_id='gallery', name='相冊'))
+        self.fake_db.listings.insert_one(dict(_id='gallery_dog', organisation_id='gallery', group_kind='single'))
+        filename = '4861b8_08b2dd74638443198df3ef2189fe4710_'
+        entry = dict(dog, _id='album', listing_id='gallery_dog', organisation_id='gallery',
+                     name=filename, adoption_status='unknown', centre_id=None)
+        self.fake_db.observations.insert_one(entry)
+        self.fake_db.observations.insert_one(dict(entry, _id='hidden', visibility='absent'))
+        self.fake_db.observations.insert_one(dict(entry, _id='old', run_id='run_oct'))
+
+        dashboard = self.catalogue.dashboard('dog', 'gallery', include_districts=False)
+        self.assertEqual(dashboard['total'], 0)
+        self.assertEqual({org['id']: (org['record_count'], org['listed_count'], org['unknown_count'])
+                          for org in dashboard['organisations']},
+                         {'spca': (1, 1, 0), 'gallery': (1, 0, 1), 'kirstens_zoo': (0, 0, 0)})
+        calls = self.fake_db.observations.find_calls
+        cats = self.catalogue.dashboard_organisations('cat')
+        self.assertEqual(sum(org['record_count'] for org in cats), 2)
+        self.assertEqual(self.fake_db.observations.find_calls, calls)
+
+        page = self.catalogue.items('dog', 'gallery', 'all', '', 1, 10)
+        self.assertEqual(page['total'], 1)
+        self.assertEqual(set(page['organisations'][0]), {'id', 'name'})
+        self.assertEqual(page['items'][0]['name'], '名稱未公佈')
+        self.assertEqual(self.catalogue.detail('gallery_dog')['name'], '名稱未公佈')
+        self.assertEqual(self.fake_db.observations.find_one({'_id': 'album'})['name'], filename)
+
+    def test_listing_editions_are_opt_in_filtered_and_cached_separately(self):
+        from . import server
+        self.fake_db.releases.insert_one(dict(_id='oct', catalogue_as_of='2026-10-20', run_ids=['oct', 'carried']))
+        self.fake_db.releases.docs[0]['run_ids'].append('carried')
+        dog = self.fake_db.observations.docs[2]
+        dog.update(run_id='carried', snapshot_date='2026-10-20')
+        self.fake_db.listings.insert_one(dict(_id='old_dog', organisation_id='spca', group_kind='single'))
+        older = dict(dog, _id='earlier', listing_id='old_dog', run_id='oct', adoption_status='unknown')
+        self.fake_db.observations.insert_one(older)
+        self.fake_db.observations.insert_one(dict(older, _id='hidden', visibility='absent'))
+        self.fake_db.observations.insert_one(dict(older, _id='rabbit', species='rabbit'))
+        with patch.object(server, 'catalogue', self.catalogue):
+            client = TestClient(server.app, base_url='http://localhost')
+            url = '/api/listings?species=dog&organisation_id=spca'
+            normal = client.get(url).json()
+            latest = client.get(url + '&edition=latest').json()
+            versions = latest.pop('editions')
+            self.assertEqual(normal, latest)
+            self.assertEqual([(v['date'], v['total']) for v in versions], [('2026-11-23', 1), ('2026-10-20', 2)])
+            self.assertEqual(versions[1]['statuses'][-1], dict(key='unknown', label='待核對', count=1))
+            self.assertTrue(self.catalogue.detail(dog['listing_id'])['in_current_catalogue'])
+            archive = url + '&edition=2026-10-20'
+            old = client.get(archive + '&status=unknown&age_key=senior&centre_id=centre_wanchai').json()
+            self.assertEqual((old['total'], old['release_date']), (1, '2026-10-20'))
+            self.assertEqual(old['editions'], versions)
+            self.assertEqual(self.catalogue.items('dog', 'spca', 'unknown', '', 1, 10, age_key='senior')['total'], 0)
+            calls = self.fake_db.observations.find_calls
+            more = client.get(archive + '&status=all&page_size=1&page=2').json()
+            self.assertEqual(more['total'], 2)
+            self.assertEqual(more['editions'], versions)
+            self.assertEqual(self.fake_db.observations.find_calls, calls + 1)
+            self.assertEqual(client.get(archive + '&status=unknown&q=Bobo').json()['editions'], versions)
+            for key in STATUS_LABELS:
+                self.assertEqual(client.get(archive + '&status=' + key).status_code, 200)
+            self.assertEqual(client.get(url + '&edition=2023-01-01').status_code, 404)
+            self.assertEqual(client.get(url + '&status=invalid').status_code, 422)
+            no_dogs = client.get('/api/listings?species=dog&organisation_id=kirstens_zoo&edition=latest').json()
+            self.assertEqual(no_dogs['editions'], [dict(date='2026-11-23', total=0, statuses=[])])
+
+    def test_unclassified_species_are_separate_from_cat_and_dog_counts(self):
+        from . import server
+        self.fake_db.observations.docs[2].update(species='unknown', adoption_status='long_term')
+        with patch.object(server, 'catalogue', self.catalogue):
+            client = TestClient(server.app, base_url='http://localhost')
+            url = '/api/listings?status=all&edition=latest'
+            pets = client.get(url).json()
+            self.assertEqual(pets['total'], 2)
+            self.assertEqual(pets['editions'][0]['unclassified_count'], 1)
+            self.assertEqual(self.catalogue.dashboard('', '')['total'], 2)
+            self.assertNotIn('unclassified_count', client.get(url + '&species=cat').json()['editions'][0])
+            results = client.get(url + '&species=unknown&age_key=senior').json()
+            self.assertEqual([row['id'] for row in results['items']], ['listing_spca_senior'])
+            self.assertEqual(client.get('/api/listings?species=unknown').status_code, 422)
+
+    def test_archived_only_listing_retains_source_but_not_current_actions_or_wait(self):
+        hero = self.fake_db.observations.docs[0]
+        hero.update(run_id='oct', snapshot_date='2026-10-20')
+        self.fake_db.releases.insert_one(dict(_id='oct', catalogue_as_of='2026-10-20', run_ids=['oct']))
+        detail = self.catalogue.detail(HERO_LISTING)
+        self.assertFalse(detail['in_current_catalogue'])
+        self.assertEqual(detail['source_url'], hero['source_url'])
+        self.assertEqual(detail['history'][0]['date'], hero['snapshot_date'])
+        for key in ('official_action_url', 'wait_days', 'wait_days_min', 'wait_days_max'):
+            self.assertIsNone(detail[key])
+        gallery = self.catalogue.items('cat', 'kirstens_zoo', 'all', '', 1, 10, edition='2026-10-20')
+        self.assertEqual([v['total'] for v in gallery['editions']], [0, 1])
+        self.assertEqual(gallery['items'][0]['id'], HERO_LISTING)
+        self.assertEqual(self.catalogue.items('cat', 'kirstens_zoo', 'all', '', 1, 10)['total'], 0)
+
+    def test_research_counts_match_chart_eligibility_across_organisation_filters(self):
+        hero, cat, dog = self.fake_db.observations.docs
+        self.fake_db.releases.insert_one(dict(_id='oct', catalogue_as_of='2026-10-20', run_ids=['run_oct']))
+        for obs in (hero, cat, dog):
+            self.fake_db.observations.insert_one(dict(obs, _id='old_' + obs['_id'], run_id='run_oct',
+                                                       snapshot_date='2026-10-20'))
+        # One dated cat lacks a usable age. The dog is no longer listed but is a valid flow.
+        cat.update(intake_at={'from': '2026-10-10', 'to': '2026-10-10'}, age_range_years={})
+        dog['adoption_status'] = 'adopted'
+        client = TestClient(research_api.router(self.catalogue))
+        selected = client.get('/api/research?include_filters=true&organisation_id=spca').json()
+        self.assertEqual(selected['waiting']['valid_count'], 0)
+        self.assertEqual(selected['waiting']['missing_age'], 1)
+        self.assertEqual(selected['flow']['included_count'], 2)
+        self.assertEqual({org['id']: (org['record_count'], org['listed_count'], org['waiting_count'], org['flow_count'])
+                          for org in selected['organisations']}, {'spca': (2, 1, 0, 2), 'kirstens_zoo': (1, 1, 1, 1)})
+        calls = self.fake_db.observations.find_calls
+        full = client.get('/api/research?include_filters=true').json()
+        self.assertEqual(full['organisations'], selected['organisations'])
+        self.assertEqual(full['flow']['included_count'], 3)
+        self.assertEqual(full['waiting']['valid_count'], 1)
+        self.assertEqual(set(client.get('/api/research').json()), {'waiting', 'flow'})
+        self.assertEqual(self.fake_db.observations.find_calls, calls)
+        dogs = client.get('/api/research?include_filters=true&species=dog').json()
+        self.assertEqual(sum(org['flow_count'] for org in dogs['organisations']), 1)
+        self.assertEqual(sum(org['waiting_count'] for org in dogs['organisations']), 0)
 
     def test_overview_prefers_complete_month_and_counts_only_current_listed_waits(self):
         metric = self.fake_db.metrics.docs[0]

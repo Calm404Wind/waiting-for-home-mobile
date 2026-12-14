@@ -89,7 +89,7 @@ def breed_waits(catalogue, release, species, organisation_id):
                 statistic_label='等待天數中位數')
 
 
-def snapshot_flow(catalogue, species, organisation_id):
+def snapshot_flow(catalogue, species, organisation_id, *, included_by_org=None):
     all_snapshots = sorted(catalogue.db.releases.distinct('catalogue_as_of'))
     basis = '同一官網刊登經跨批次核對後的狀態對照，包含狀態維持不變的檔案。以首次的領養／暫養中名錄作起點，官網未明示品種類別獨立列出。'
     choices = [dict(id=key, label=label) for key, label in BREED_LABELS.items()]
@@ -102,7 +102,7 @@ def snapshot_flow(catalogue, species, organisation_id):
         criteria['organisation_id'] = organisation_id
     sources = defaultdict(dict)
     start_ids = set()
-    for obs in catalogue.db.observations.find(criteria, {'listing_id': 1, 'snapshot_date': 1, 'adoption_status': 1,
+    for obs in catalogue.db.observations.find(criteria, {'listing_id': 1, 'organisation_id': 1, 'snapshot_date': 1, 'adoption_status': 1,
             'breed_raw': 1, 'source_url': 1, 'identity_confidence': 1}):
         ident = obs['listing_id']
         if obs['snapshot_date'] == first and obs['adoption_status'] in OPEN_STATUSES:
@@ -118,6 +118,8 @@ def snapshot_flow(catalogue, species, organisation_id):
         if end['adoption_status'] not in WORKING_STATUSES:
             continue
         paths[(start['adoption_status'], breed_group(end.get('breed_raw') or start.get('breed_raw')), end['adoption_status'])] += 1
+        if included_by_org is not None:
+            included_by_org[start['organisation_id']] += 1
 
     nodes = {}
     links = Counter()
@@ -137,18 +139,33 @@ def snapshot_flow(catalogue, species, organisation_id):
 def router(catalogue):
     api = APIRouter()
 
+    def snapshot(species, organisation_id):
+        def build(release):
+            # Count only observations actually plotted and paths actually matched.
+            # Reuse the all-organisation result when switching between institutions.
+            flow_counts = Counter() if not organisation_id else None
+            waiting = breed_waits(catalogue, release, species, organisation_id)
+            flow = snapshot_flow(catalogue, species, organisation_id, included_by_org=flow_counts)
+            result = dict(waiting=waiting, flow=flow)
+            if not organisation_id:
+                waiting_counts = Counter(point['organisation_id'] for point in waiting['points'])
+                result['release_date'] = release['catalogue_as_of']
+                result['organisations'] = [
+                    dict(org, waiting_count=waiting_counts[org['id']], flow_count=flow_counts[org['id']])
+                    for org in catalogue.dashboard_organisations(species)
+                ]
+            return result
+
+        return catalogue.snapshot_memo(('research', species, organisation_id), build)
+
     @api.get('/api/research')
     def research(species: Literal['', 'cat', 'dog'] = '', organisation_id: Annotated[str, Query(max_length=80)] = '',
                  include_filters: bool = False):
-        def build(release):
-            result = dict(
-                waiting=breed_waits(catalogue, release, species, organisation_id),
-                flow=snapshot_flow(catalogue, species, organisation_id),
-            )
-            if include_filters:
-                result.update(release_date=release['catalogue_as_of'], organisations=catalogue.organisation_options(release))
-            return result
-
-        return catalogue.snapshot_memo(('research', species, organisation_id, include_filters), build)
+        data = snapshot(species, organisation_id)
+        result = dict(waiting=data['waiting'], flow=data['flow'])
+        if include_filters:
+            full = snapshot(species, '') if organisation_id else data
+            result.update(release_date=full['release_date'], organisations=full['organisations'])
+        return result
 
     return api

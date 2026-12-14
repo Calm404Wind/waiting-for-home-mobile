@@ -27,6 +27,7 @@ STATUS_LABELS = {
 AGE_LABELS = {'young': '幼年 · 未滿 1 歲', 'adult': '成年 · 1 至未滿 7 歲', 'senior': '高齡 · 7 歲或以上',
               'group': '成對／多隻', 'unknown': '年齡未明或跨組'}
 SPECIES = ['cat', 'dog']
+ARCHIVE_SPECIES = [*SPECIES, 'unknown']
 HERO_LISTING = 'listing_kirstens_zoo_c604ca5964538d'
 DISTRICT_SOURCE = 'https://data.gov.hk/tc-data/dataset/hk-had-json1-hong-kong-administrative-boundaries'
 PHOTO_EXTENSIONS = {'.avif', '.gif', '.jpeg', '.jpg', '.png', '.webp'}
@@ -226,8 +227,9 @@ class Catalogue:
         release = self.release()
         return release['catalogue_as_of'], self.has_photo_archive()
 
-    def snapshot_memo(self, key, builder, *, depends_on_photos=True):
-        release = self.release()
+    def snapshot_memo(self, key, builder, *, depends_on_photos=True, release=None):
+        if release is None:
+            release = self.release()
         version = (release.get('catalogue_as_of'), tuple(release.get('run_ids') or ()))
         full_key = (version, self.has_photo_archive() if depends_on_photos else None, key)
         cached = self._lru_get(self._snapshot_cache, full_key)
@@ -331,7 +333,10 @@ class Catalogue:
         state = obs['adoption_status']
         centre_id = obs.get('centre_id')
         coord = (self.geography('centre_coordinates.json') or {}).get(centre_id, {})
-        card = dict(id=obs['listing_id'], name=obs.get('name') or '名稱未公佈', species=obs['species'], age_label=age_label,
+        name = obs.get('name') or '名稱未公佈'
+        if re.fullmatch(r'[0-9a-f]{6}_[0-9a-f]{32}_', name):
+            name = '名稱未公佈'
+        card = dict(id=obs['listing_id'], name=name, species=obs['species'], age_label=age_label,
                     age_key=age_key, organisation=orgs[obs['organisation_id']]['name'], organisation_id=obs['organisation_id'],
                     status=state, status_label=STATUS_LABELS[state], photo_url=primary[0]['url'] if primary else None,
                     centre_id=centre_id, centre_name=centres.get(centre_id), district=coord.get('district_name'),
@@ -346,7 +351,8 @@ class Catalogue:
         def build(rel):
             projection = {'_id': 1, 'listing_id': 1, 'snapshot_date': 1, 'age_range_years': 1,
                           'birth_date_evidence': 1, 'source_values_raw.age_raw': 1}
-            rows = list(self.db.observations.find(self.query_filter(rel, status='all'), projection))
+            predicate = self.query_filter(rel, status='all', species={'$in': ARCHIVE_SPECIES})
+            rows = list(self.db.observations.find(predicate, projection))
             listing_ids = list({row['listing_id'] for row in rows})
             listings = {row['_id']: row for row in self.db.listings.find({'_id': {'$in': listing_ids}}, {'group_kind': 1})}
             by_band = defaultdict(list)
@@ -355,10 +361,54 @@ class Catalogue:
                 by_band[band].append(obs['_id'])
             return dict(by_band)
 
-        return self.snapshot_memo(('age_bands',), build, depends_on_photos=False)
+        return self.snapshot_memo(('age_bands',), build, depends_on_photos=False, release=release)
 
-    def items(self, species, organisation_id, status, q, page, page_size, centre_id='', age_key='', *, include_previews=False):
+    def _edition_counts(self, release):
+        # A release can retain another month's runs. Count its actual members,
+        # not observations whose date happens to match the release date.
+        def build(rel):
+            totals = defaultdict(Counter)
+            fields = {'_id': 0, 'organisation_id': 1, 'species': 1, 'adoption_status': 1}
+            predicate = self.query_filter(rel, status='all', species={'$in': ARCHIVE_SPECIES})
+            for row in self.db.observations.find(predicate, fields):
+                # Unclassified records can be inspected separately, but never
+                # enter the combined cat/dog denominator or the charts.
+                kinds = ('', row['species']) if row['species'] in SPECIES else (row['species'],)
+                for kind in kinds:
+                    for org in ('', row['organisation_id']):
+                        totals[kind, org][row['adoption_status']] += 1
+            return dict(totals)
+
+        return self.snapshot_memo(('edition_counts',), build, depends_on_photos=False, release=release)
+
+    def _edition_options(self, releases, species, organisation_id):
+        options = []
+        for release in releases:
+            totals = self._edition_counts(release)
+            counts = totals.get((species, organisation_id), Counter())
+            unclassified = totals.get(('unknown', organisation_id), Counter()).total() if not species else 0
+            if not counts and not unclassified and options:
+                continue
+            statuses = [dict(key=key, label=label, count=counts[key])
+                        for key, label in STATUS_LABELS.items() if counts[key]]
+            options.append(dict(date=release['catalogue_as_of'], total=counts.total(), statuses=statuses))
+            if unclassified:
+                options[-1]['unclassified_count'] = unclassified
+        return options
+
+    def items(self, species, organisation_id, status, q, page, page_size, centre_id='', age_key='', *,
+              include_previews=False, edition=''):
         release = self.release()
+        if edition:
+            def versions(_latest):
+                fields = {'_id': 0, 'catalogue_as_of': 1, 'run_ids': 1}
+                return list(self.db.releases.find({}, fields).sort('catalogue_as_of', -1))
+
+            releases = self.snapshot_memo(('editions',), versions, depends_on_photos=False)
+            if edition != 'latest':
+                release = next((row for row in releases if row['catalogue_as_of'] == edition), None)
+                if release is None:
+                    return None
         predicate = self.query_filter(release, species, organisation_id, status, q, centre_id)
         offset = (page - 1) * page_size
         if q.strip():
@@ -383,8 +433,11 @@ class Catalogue:
         photos = self.photo_map([row['_id'] for row in docs])
         cards = [self.card(obs, refs, photos[obs['_id']], include_preview=include_previews and index < MAX_INLINE_CARDS)
                  for index, obs in enumerate(docs)]
-        return dict(items=cards, total=total, page=page, page_size=page_size,
-                    organisations=organisations, release_date=release['catalogue_as_of'])
+        result = dict(items=cards, total=total, page=page, page_size=page_size,
+                      organisations=organisations, release_date=release['catalogue_as_of'])
+        if edition:
+            result['editions'] = self._edition_options(releases, species, organisation_id)
+        return result
 
     def swipe_start(self):
         def build(_release):
@@ -398,10 +451,27 @@ class Catalogue:
             org_ids = self.db.observations.distinct('organisation_id', self.query_filter(rel, status='all'))
             return [dict(id=row['_id'], name=row['name']) for row in self.db.organisations.find({'_id': {'$in': org_ids}}).sort('name', 1)]
 
-        return self.snapshot_memo(('organisations',), build, depends_on_photos=False)
+        return self.snapshot_memo(('organisations',), build, depends_on_photos=False, release=release)
+
+    def dashboard_organisations(self, species):
+        # One release-wide pass for all three species tabs. A selected organisation
+        # narrows the chart but must not narrow the counts in its own selector.
+        def build(release):
+            totals = self._edition_counts(release)
+            options = self.organisation_options(release)
+            by_species = {}
+            for kind in ('', *SPECIES):
+                by_species[kind] = []
+                for org in options:
+                    counts = totals.get((kind, org['id']), Counter())
+                    by_species[kind].append(dict(org, record_count=counts.total(), listed_count=counts['listed'],
+                                                 unknown_count=counts['unknown']))
+            return by_species
+
+        return self.snapshot_memo(('dashboard_organisations',), build, depends_on_photos=False)[species]
 
     def detail(self, listing_id):
-        def build(_rel):
+        def build(rel):
             history = list(self.db.observations.find({'listing_id': listing_id}).sort([('snapshot_date', 1), ('_id', 1)]))
             if not history:
                 return None
@@ -428,17 +498,18 @@ class Catalogue:
             note = '官網只提供這次可核對的觀察。' if len(history) == 1 else '兩次觀察對應同一則已比對的官網刊登。'
             if decision in {'pending', 'conflict', 'source_key_collision'}:
                 note = '來源身份仍有待核對的欄位，時間線只顯示已連到此檔案的觀察。'
-            result.update(sex=male_female.get(latest.get('sex')), centre=result['centre_name'],
+            current = latest.get('run_id') in rel['run_ids']
+            actionable = current and result['status'] in {'listed', 'foster_option'}
+            result.update(in_current_catalogue=current, sex=male_female.get(latest.get('sex')), centre=result['centre_name'],
                           contact_url=public_contact_url(org),
                           centre_evidence_url=http_url(centre_evidence.get('location_reference_url')),
-                          official_action_url=result['source_url'] if result['status'] in {'listed', 'foster_option'} else None,
+                          official_action_url=result['source_url'] if actionable else None,
                           photos=self.photos(photos[latest['_id']]), listing_url=http_url(latest.get('listing_url')),
                           history=captions, animal_names=members, adopted_date_label=adoption.get('raw'), identity_note=note)
             result['size'] = clean((latest.get('source_values_raw') or {}).get('size_raw')) or None
             result.update(waiting_fields(latest))
-            if latest.get('adoption_status') != 'listed':
-                # This snapshot describes a different status. Its age since intake
-                # does not measure how long the animal waited to be adopted.
+            if not current or latest.get('adoption_status') != 'listed':
+                # A historical or closed listing is not evidence of a current wait.
                 result.update(wait_days=None, wait_days_min=None, wait_days_max=None)
             return result
 
@@ -531,7 +602,7 @@ class Catalogue:
                         centres=centres, districts_source_url=DISTRICT_SOURCE,
                         ages=[dict(key=code, label=label, count=ages[code]) for code, label in AGE_LABELS.items()],
                         timeline=timeline, timeline_source_url=series_source, timeline_source_label='香港拯救貓狗協會每月領養報告',
-                        listings=sample, organisations=self.organisation_options(release))
+                        listings=sample, organisations=self.dashboard_organisations(species))
 
         summary = self.snapshot_memo(('dashboard', species, organisation_id), build)
         if include_districts:

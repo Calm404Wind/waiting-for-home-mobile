@@ -1,7 +1,7 @@
 import './vendor/leaflet/leaflet.js';
-import { districtLabels, districtName, placeDistrictLabels } from './map-geography.js?v=43.2&rev=1';
-import { regionOf } from './map-regions.js?v=43.2&rev=1';
-import { hongKongLand } from './hk-land.js?v=43.2&rev=1';
+import { districtLabels, districtName, placeDistrictLabels } from './map-geography.js?v=43.3&rev=2';
+import { regionOf } from './map-regions.js?v=43.3&rev=2';
+import { hongKongLand } from './hk-land.js?v=43.3&rev=2';
 
 const HONG_KONG = [[22.14, 113.82], [22.57, 114.46]];
 const boundaryStyle = {

@@ -1,9 +1,9 @@
-import { ASSET_QUERY, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, petListMeta, petSymbol, previewPhotoUrl } from './dom.js?v=43.2&rev=1';
-import { ICONS } from './icons.js?v=43.2&rev=1';
-import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=43.2&rev=1';
-import { flowPathCounts, flowSnapshotDates } from './flow-paths.js?v=43.2&rev=1';
-import { REGIONS, regionOf } from './map-regions.js?v=43.2&rev=1';
-import { bindScatterViewport, MIN_SCATTER_SCALE, MAX_SCATTER_SCALE } from './scatter-viewport.js?v=43.2&rev=1';
+import { ASSET_QUERY, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, petListMeta, petSymbol, previewPhotoUrl } from './dom.js?v=43.3&rev=2';
+import { ICONS } from './icons.js?v=43.3&rev=2';
+import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=43.3&rev=2';
+import { flowPathCounts, flowSnapshotDates } from './flow-paths.js?v=43.3&rev=2';
+import { REGIONS, regionOf } from './map-regions.js?v=43.3&rev=2';
+import { bindScatterViewport, MIN_SCATTER_SCALE, MAX_SCATTER_SCALE } from './scatter-viewport.js?v=43.3&rev=2';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const numberFormat = new Intl.NumberFormat('zh-HK');
@@ -447,6 +447,7 @@ function ageChart(data, selectedAge, onAge, previousBars) {
   for (const [index, age] of ages.entries()) {
     const bar = button('mi-age','',() => onAge(age.key));
     bar.dataset.ageKey = age.key;
+    bar.disabled = !age.count;
     bar.setAttribute('aria-pressed',String(age.key === selectedAge));
     const percent = totalCount ? Math.round(age.count * 100 / totalCount) : 0;
     const countLabel = `${format(age.count)} 則（${percent}%）`;
@@ -543,9 +544,10 @@ function scatterHitRegion(point, points) {
   return 'M' + polygon.map(([x, y]) => `${x.toFixed(3)},${y.toFixed(3)}`).join('L') + 'Z';
 }
 
-function openStorySheet(item, openProfile, api) {
+function openStorySheet(item, openProfile, api, historical = false) {
   const sheet = node('dialog', 'mi-story-sheet');
-  sheet.setAttribute('aria-label', `查看牠的故事：${item.name || '動物'}`);
+  const title = historical ? '歷史檔案' : '查看牠的故事';
+  sheet.setAttribute('aria-label', `${title}：${item.name || '動物'}`);
   const handle = node('div', 'mi-story-handle');
   handle.setAttribute('aria-hidden', 'true');
   const header = node('header');
@@ -559,7 +561,7 @@ function openStorySheet(item, openProfile, api) {
   }
   const closeBtn = button('mi-story-close', '關閉', closeSheet);
   closeBtn.setAttribute('aria-label', '關閉故事面板');
-  header.append(node('h3', '', '查看牠的故事'), closeBtn);
+  header.append(node('h3', '', title), closeBtn);
 
   const card = node('article', 'mi-story-card');
   card.dataset.listingId = item.id;
@@ -569,7 +571,8 @@ function openStorySheet(item, openProfile, api) {
 
   const head = node('div', 'mi-story-head');
   head.append(node('h4', '', name));
-  const speciesWord = item.species === 'cat' ? '貓' : item.species === 'dog' ? '狗' : '';
+  if (historical) head.append(node('strong', 'mi-story-meta', `${item.snapshot_date} 觀察 · ${item.status_label}`));
+  const speciesWord = item.species === 'cat' ? '貓' : item.species === 'dog' ? '狗' : '物種待核對';
   const metaText = [speciesWord, item.age_label, item.breed, item.organisation].filter(Boolean).join(' · ');
   if (metaText) head.append(node('p', 'mi-story-meta', metaText));
   card.append(head);
@@ -609,7 +612,7 @@ function openStorySheet(item, openProfile, api) {
   }
 
   if (item.id) {
-    card.append(button('mi-story-action', '查看完整檔案', () => {
+    card.append(button('mi-story-action', historical ? '查看最新檔案及觀察紀錄' : '查看完整檔案', () => {
       sheet.close();
       openProfile(item.id);
     }));
@@ -1377,7 +1380,8 @@ function flowChart(flow, waiting, priorBreed, onBreed, openProfile, species, org
   const routes = flowRoutes(flow, all, species, organisation);
   const summary = node('div');
   const caseEntry = featuredCaseEntry(waiting?.fallback_story, openProfile);
-  const choices = [['', '全部品種'], ...(flow.breed_options || []).filter(item => item.id && item.label).map(item => [item.id, item.label])];
+  const visibleBreeds = new Set(all.map(link => link.breedGroup));
+  const choices = [['', '全部品種'], ...(flow.breed_options || []).filter(item => item.label && visibleBreeds.has(item.id)).map(item => [item.id, item.label])];
   let breed = choices.some(([id]) => id === priorBreed) ? priorBreed : '';
   const controls = node('div', 'mi-flow-controls');
   const chooser = select('mi-select', '按品種篩選生命流向', choices, breed, value => { breed = value; onBreed(value); draw(); });
@@ -1785,19 +1789,24 @@ function samplePhoto(item) {
   return frame;
 }
 
-function sampleRow(item, index, openProfile) {
-  const row = button('mi-profile', '', () => openProfile(item.id));
+function sampleRow(item, index, openProfile, showStatus) {
+  const row = button('mi-profile', '', () => openProfile(item.id, item));
   row.dataset.listingId = item.id;
   row.style.setProperty('--mi-lag', `${Math.min(5, index) * 20}ms`);
   const copy = node('span', 'mi-profile-copy');
-  copy.append(node('strong', '', item.name || '未命名'), node('small', '', petListMeta(item)));
+  copy.append(node('strong', '', item.name || '未命名'),
+    node('small', '', item.species === 'unknown' ? '物種待核對' : petListMeta(item)));
+  if (showStatus) {
+    const status = item.status === 'unknown' ? '領養狀態待核對' : item.status_label;
+    copy.append(node('small', 'mi-record-status', [status, item.snapshot_date && `觀察於 ${item.snapshot_date}`].filter(Boolean).join(' · ')));
+  }
   const arrow = node('span', 'mi-profile-arrow');
   arrow.setAttribute('aria-hidden', 'true');
   row.append(samplePhoto(item), copy, arrow);
   return row;
 }
 
-function listingSample(root, scope, openProfile, api, filters) {
+function listingSample(root, scope, openProfile, api, filters, onFirstPage) {
   const title = scope || ({cat:'待領養貓咪', dog:'待領養狗狗'}[filters.species] || '待領養動物');
   const heading = node('h4', 'mi-sample-heading');
   const count = node('span', 'mi-sample-count');
@@ -1822,7 +1831,11 @@ function listingSample(root, scope, openProfile, api, filters) {
       const result = await api.get('/api/listings', {...filters, page:page + 1, page_size:SAMPLE_PAGE_SIZE});
       // The filter may have changed while this page was in flight.
       if (!root.contains(list) || !root.isConnected) return;
-      const rows = result.items.map((item, index) => sampleRow(item, index, openProfile));
+      if (!page) {
+        onFirstPage?.(result);
+        if (filters.edition === 'latest') filters.edition = result.release_date;
+      }
+      const rows = result.items.map((item, index) => sampleRow(item, index, openProfile, Boolean(filters.status)));
       list.append(...rows);
       if (keyboard) rows[0]?.focus({preventScroll:true});
       page++;
@@ -1833,6 +1846,7 @@ function listingSample(root, scope, openProfile, api, filters) {
       more.hidden = !result.items.length || list.childElementCount >= result.total;
     } catch {
       if (!root.contains(list) || !root.isConnected) return;
+      note.hidden = false;
       note.textContent = '暫時未能讀取這一頁檔案。';
       more.textContent = '重新載入檔案';
       more.hidden = false;
@@ -1842,6 +1856,122 @@ function listingSample(root, scope, openProfile, api, filters) {
     }
   }
   load();
+}
+
+// The directory covers every published status. Chart counts have stricter
+// eligibility rules and must never be used to infer the size of the directory.
+function organisationPicker(organisations, tab, selected, change) {
+  const group = {
+    outliers: ['waiting_count', '可繪圖', '可查看等待圖'],
+    flow: ['flow_count', '可比對', '可查看跨期流向'],
+    age: ['listed_count', '待領養', '有待領養檔案'],
+  }[tab];
+  const key = group?.[0] || 'record_count';
+  const total = organisations.reduce((sum, org) => sum + org[key], 0);
+  const label = group && finite(total) ? `全部機構 · ${format(total)} 則${group[1]}` : '全部機構';
+  const picker = select('mi-select', '按機構篩選', [['', label]], '', change);
+  const available = node('optgroup'), archive = node('optgroup');
+  available.label = group?.[2] || '收錄機構';
+  archive.label = '查閱機構檔案';
+  for (const org of organisations) {
+    if (org.record_count === 0 && !org[key] && org.id !== selected && tab !== 'map') continue;
+    const chart = group && org[key] > 0;
+    const count = chart ? org[key] : org.record_count;
+    const suffix = group && finite(count) && (chart || org.id !== selected)
+      ? `（${format(count)} 則${chart ? '' : '檔案'}）` : '';
+    const option = new Option(org.name + suffix, org.id);
+    if (!group) picker.append(option);
+    else (chart ? available : archive).append(option);
+  }
+  for (const section of [available, archive]) if (section.childElementCount) picker.append(section);
+  picker.value = selected;
+  return picker;
+}
+
+function archiveList(root, openProfile, api, species, organisation) {
+  const form = node('form', 'mi-archive-search');
+  form.setAttribute('role', 'search');
+  const query = node('input');
+  query.type = 'search';
+  query.maxLength = 100;
+  query.placeholder = '名字、機構或地區';
+  query.setAttribute('aria-label', '搜尋收錄檔案');
+  const edition = select('mi-select', '選擇名錄版本', [['latest', '最新名錄']], 'latest', () => {
+    const keepUnclassified = status.value === 'unclassified';
+    updateStatuses();
+    if (keepUnclassified && status.querySelector('option[value="unclassified"]')) status.value = 'unclassified';
+    search();
+  });
+  const status = select('mi-select', '篩選領養狀態', [['all', '全部狀態']], 'all', search);
+  let editions = [];
+  function updateStatuses() {
+    const version = editions.find(item => item.date === edition.value);
+    const choices = (version?.statuses || []).map(item => {
+      const label = item.key === 'unknown' ? '領養狀態待核對' : item.label.replace(/^官網列為/, '');
+      return new Option(`${label}（${format(item.count)}）`, item.key);
+    });
+    const other = version?.unclassified_count || 0;
+    status.replaceChildren(new Option(other ? '貓狗全部狀態' : '全部狀態', 'all'));
+    if (other) status.append(new Option(`物種待核對（${format(other)}）`, 'unclassified'));
+    const group = node('optgroup');
+    group.label = '領養狀態';
+    group.append(...choices);
+    status.append(group);
+    status.hidden = !other && choices.length < 2;
+  }
+  function setEditions(result) {
+    if (editions.length || !result.editions?.length) return;
+    editions = result.editions;
+    edition.replaceChildren(...editions.map(item => new Option(`${item.date} 名錄`, item.date)));
+    edition.value = result.release_date;
+    edition.disabled = editions.length < 2;
+    updateStatuses();
+  }
+  const submit = node('button', 'mi-search-submit', '搜尋');
+  submit.type = 'submit';
+  const versions = node('div', 'mi-archive-versions');
+  versions.append(edition, status);
+  form.append(versions, query, submit);
+  const results = node('section', 'mi-samples mi-archive-results');
+  root.append(form, results);
+  function search() {
+    const q = query.value.trim();
+    const historical = editions.length && edition.value !== editions[0].date;
+    // A previous edition must show its own status and original, not today's story.
+    const show = historical ? (_id, item) => openStorySheet(item, openProfile, null, true) : openProfile;
+    const unclassified = status.value === 'unclassified';
+    const title = unclassified ? '物種待核對' : q ? '搜尋結果' : '收錄檔案';
+    listingSample(results, title, show, api, {
+      species: unclassified ? 'unknown' : species, organisation_id:organisation,
+      status: unclassified ? 'all' : status.value, edition:edition.value, q,
+    }, setEditions);
+  }
+  form.addEventListener('submit', event => { event.preventDefault(); search(); });
+  query.addEventListener('input', () => { if (!query.value) search(); });
+  search();
+}
+
+function coverageMessage(tab, data, org, species) {
+  if (!org) return '';
+  if (org.record_count === 0 && species) return `這家機構尚未收錄${species === 'cat' ? '貓咪' : '狗狗'}檔案。`;
+  if (tab === 'outliers') {
+    const waiting = data.waiting;
+    if (waiting?.valid_count !== 0) return '';
+    if (waiting.missing_start || waiting.missing_age) {
+      const reasons = [];
+      if (waiting.missing_start) reasons.push(`${format(waiting.missing_start)} 則缺少救援或收容日期`);
+      if (waiting.missing_age) reasons.push(`${format(waiting.missing_age)} 則無法劃分年齡組`);
+      return `待領養檔案中，${reasons.join('，')}，未計入等待圖。`;
+    }
+    if (org.record_count && org.unknown_count === org.record_count) {
+      return '最新名錄的領養狀態待核對，未計入等待圖。';
+    }
+    return '這家機構的收錄檔案均未列為待領養，無法計算等待天數。';
+  }
+  if (tab === 'flow' && data.flow?.included_count === 0) return '兩期官網紀錄中，沒有符合跨期比對條件的刊登。';
+  if (tab === 'age' && data.total === 0) return '這家機構在最新名錄中沒有列為待領養的檔案。';
+  if (tab === 'map' && !data.centres?.length) return '尚未收錄這家機構的實體中心位置。';
+  return '';
 }
 
 export function mountInsights(root, {api, openProfile, initialDashboard, initialRoute = {}, onRouteChange}) {
@@ -1873,6 +2003,7 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
   root.replaceChildren(screen);
 
   let current = 'map', species = '', organisation = '', centre = '', age = '', month = '', breed = '', request = 0;
+  let archiveMode = false;
   let activeMap = null, activeMapKey = '';
   let scatterResize = null;
   let stopReveal;
@@ -1899,7 +2030,8 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
   }
 
   function showTab(id) {
-    if (current === id) return;
+    if (current === id && !archiveMode) return;
+    archiveMode = false;
     current = id;
     updateButtons();
     refresh();
@@ -1936,7 +2068,7 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
     const filter = iconPill(id ? ICONS[id] : ICONS.doublePaw, label, 'mi-filter', () => {
       if (species === id) return;
       species = id;
-      centre = ''; age = '';
+      centre = age = breed = '';
       clearActiveMap();
       updateButtons();
       refresh();
@@ -1978,18 +2110,51 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
     mapPane.replaceChildren();
   }
 
+  function chooseOrganisation(value) {
+    organisation = value;
+    centre = age = breed = '';
+    clearActiveMap();
+    refresh();
+  }
+
   function draw(data, previousBars) {
     scatterResize?.disconnect();
     scatterResize = null;
-    orgSpace.replaceChildren(select('mi-select','按機構篩選',
-      [['','全部機構'],...(data.organisations || []).map(item => [item.id,item.name])],organisation,value => {
-        organisation = value;
-        centre = ''; age = '';
-        clearActiveMap();
-        refresh();
-      }));
     statusPane.hidden = true;
     statusPane.replaceChildren();
+    const organisations = data.organisations || [];
+    const org = organisations.find(item => item.id === organisation);
+    const message = current === 'trend' ? '' : coverageMessage(current, data, org, species);
+    orgSpace.replaceChildren(organisationPicker(organisations, archiveMode ? 'archive' : current,
+      organisation, chooseOrganisation));
+    if (!message) {
+      const toggle = button('mi-archive-toggle', archiveMode ? '返回圖表' : '全部檔案', () => {
+        archiveMode = !archiveMode;
+        refresh();
+      });
+      orgSpace.append(toggle);
+    }
+    if (archiveMode || message) {
+      clearActiveMap();
+      chartPane.replaceChildren();
+      mapPane.hidden = current !== 'map';
+      chartPane.hidden = !mapPane.hidden;
+      const pane = mapPane.hidden ? chartPane : mapPane;
+      if (message) {
+        const notice = node('section', 'mi-panel mi-coverage');
+        const title = {outliers:'等待圖', flow:'流向圖', map:'地圖', age:'年齡分布'}[current];
+        notice.append(node('p', '', message), button('mi-coverage-reset', `查看全部機構的${title}`, () => {
+          archiveMode = false;
+          chooseOrganisation('');
+        }));
+        if (org?.record_count === 0 && species) {
+          notice.append(button('mi-coverage-reset', '查看此機構全部物種', () => speciesButtons.get('').click()));
+        }
+        pane.append(notice);
+      }
+      if (org?.record_count !== 0) archiveList(pane, openProfile, api, species, organisation);
+      return;
+    }
 
     if (current === 'map') {
       chartPane.hidden = true;
@@ -2022,7 +2187,11 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
         sample.hidden = false;
         const sampleFilters = {species, organisation_id:organisation};
         if (centre) sampleFilters.centre_id = centre;
-        listingSample(sample, active?.short_name || active?.name, openProfile, api, sampleFilters);
+        if (organisation && !data.total && !centre) {
+          listingSample(sample, '收錄檔案', openProfile, api, {...sampleFilters, status:'all'});
+        } else {
+          listingSample(sample, active?.short_name || active?.name, openProfile, api, sampleFilters);
+        }
       };
       const viewListings = () => {
         if (sample.hidden) return;
@@ -2142,7 +2311,7 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
     const hasSpecies = speciesButtons.has(nextSpecies);
     // Dashboard shortcuts cover the whole catalogue unless they name a species.
     // Ordinary tab switches within the dashboard preserve the user's filters.
-    const resetFilters = hasSpecies && (nextSpecies !== species || organisation || centre || age || breed);
+    const resetFilters = hasSpecies && (nextSpecies !== species || organisation || centre || age || breed || archiveMode);
     if (!initial && nextTab === current && !resetFilters) return;
     if (!initial) root.querySelector('.mi-fullscreen-dialog[open]')?.close();
     if (resetFilters) {
@@ -2150,6 +2319,7 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
       species = nextSpecies;
       organisation = centre = age = breed = '';
     }
+    archiveMode = false;
     current = nextTab;
     updateButtons();
     refresh();

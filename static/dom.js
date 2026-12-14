@@ -1,8 +1,8 @@
-import { ICONS } from './icons.js?v=43.2&rev=1';
+import { ICONS } from './icons.js?v=43.3&rev=2';
 
-export const ASSET_VERSION = '43.2';
+export const ASSET_VERSION = '43.3';
 // Keep the immutable asset query in sync with the service worker shell.
-export const ASSET_QUERY = `v=${ASSET_VERSION}&rev=1`;
+export const ASSET_QUERY = `v=${ASSET_VERSION}&rev=2`;
 
 export const SWIPE_PAGE_SIZE = 14;
 export const SWIPE_VIEW_MODE_KEY = 'waitingForHomeDiscoverView';

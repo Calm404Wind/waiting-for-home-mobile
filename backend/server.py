@@ -15,7 +15,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .accounts_api import router as accounts_router
-from .catalog import Catalogue
+from .catalog import Catalogue, STATUS_LABELS
 from .previews import ORIGINAL_TYPES, photo_preview
 from .research_api import router as research_router
 
@@ -24,7 +24,7 @@ BACKEND = Path(__file__).resolve().parent
 ROOT = BACKEND.parent
 STATIC = ROOT / 'static'
 SNAPSHOT_CACHE_CONTROL = 'public, max-age=300, stale-while-revalidate=3600'
-SNAPSHOT_ETAG_VERSION = '4'
+SNAPSHOT_ETAG_VERSION = '6'
 STATIC_IMMUTABLE_CACHE = 'public, max-age=31536000, immutable'
 STATIC_DEFAULT_CACHE = 'public, max-age=3600'
 SNAPSHOT_API_PATHS = {'/api/overview', '/api/dashboard', '/api/research', '/api/listings'}
@@ -36,7 +36,7 @@ catalogue = Catalogue(
     BACKEND / 'data',
 )
 Species = Literal['', 'cat', 'dog']
-BrowseStatus = Literal['listed', 'adopted', 'all']
+BrowseStatus = Literal['all', *STATUS_LABELS]
 accounts_api = accounts_router(catalogue)
 
 
@@ -200,13 +200,19 @@ def maps_config():
 
 
 @app.get('/api/listings')
-def listings(species: Species = '', organisation_id: Annotated[str, Query(max_length=80)] = '',
+def listings(species: Literal['', 'cat', 'dog', 'unknown'] = '', organisation_id: Annotated[str, Query(max_length=80)] = '',
              status: BrowseStatus = 'listed', q: Annotated[str, Query(max_length=100)] = '',
              page: Annotated[int, Query(ge=1, le=10000)] = 1, page_size: Annotated[int, Query(ge=1, le=60)] = 12,
              centre_id: Annotated[str, Query(max_length=100)] = '',
-             age_key: Literal['', 'young', 'adult', 'senior', 'group', 'unknown'] = '', include_previews: bool = False):
-    return catalogue.items(species, organisation_id, status, q, page, page_size, centre_id, age_key,
-                           include_previews=include_previews)
+             age_key: Literal['', 'young', 'adult', 'senior', 'group', 'unknown'] = '', include_previews: bool = False,
+             edition: Annotated[str, Query(pattern=r'^(?:latest|[0-9]{4}-[0-9]{2}-[0-9]{2})?$')] = ''):
+    if species == 'unknown' and not edition:
+        raise HTTPException(422, '請指定要查閱的名錄版本。')
+    result = catalogue.items(species, organisation_id, status, q, page, page_size, centre_id, age_key,
+                             include_previews=include_previews, edition=edition)
+    if result is None:
+        raise HTTPException(404, '找不到這個名錄版本。')
+    return result
 
 
 @app.get('/api/listings/{listing_id}')

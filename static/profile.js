@@ -1,10 +1,10 @@
-import { el as element, ensureStylesheet, petSymbol, previewPhotoUrl } from './dom.js?v=43.2&rev=1';
-import { ICONS } from './icons.js?v=43.2&rev=1';
-import { elapsedSummary } from './wait-labels.js?v=43.2&rev=1';
-import { dismissSheet, motionEnabled, play, stopMotion } from './motion.js?v=43.2&rev=1';
+import { el as element, ensureStylesheet, petSymbol, previewPhotoUrl } from './dom.js?v=43.3&rev=2';
+import { ICONS } from './icons.js?v=43.3&rev=2';
+import { elapsedSummary } from './wait-labels.js?v=43.3&rev=2';
+import { dismissSheet, motionEnabled, play, stopMotion } from './motion.js?v=43.3&rev=2';
 
 
-const SPECIES = { cat: '貓', dog: '狗' };
+const SPECIES = { cat: '貓', dog: '狗', unknown: '物種待核對' };
 const HISTORY_KEY = 'waitingForHomeAnimal';
 const isListingId = value => typeof value === 'string' && /^listing_[\w-]{1,200}$/.test(value);
 let activeProfile;
@@ -231,6 +231,9 @@ function view(body, footer, item, onApply, fetchCurrentStory, previewSrc) {
   const heading = element('h2', 'as-name', name);
   heading.id = 'mobile-animal-name';
   summary.append(state(item.status_label, item.status), heading);
+  if (item.in_current_catalogue === false) {
+    summary.append(element('p', 'as-wait-note', `此狀態記錄於 ${item.snapshot_date}，最新名錄未收錄這則檔案。`));
+  }
   const description = [SPECIES[item.species], item.organisation].filter(Boolean).join(' · ');
   if (description) summary.append(element('p', 'as-subtitle', description));
   const elapsed = elapsedSummary(item);
@@ -303,7 +306,7 @@ function view(body, footer, item, onApply, fetchCurrentStory, previewSrc) {
       body.append(sourceFoot);
     } else sourceFoot.remove();
   }
-  const listed = ['listed', 'foster_option'].includes(item.status);
+  const listed = item.in_current_catalogue !== false && ['listed', 'foster_option'].includes(item.status);
   const official = sourceUrl(item.official_action_url) || sourceUrl(item.source_url);
   body.replaceChildren(gallery(item, name, previewSrc), summary, about, timeline(item));
   updateSources(item.source_url);
