@@ -1,9 +1,9 @@
-import { ASSET_QUERY, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, previewPhotoUrl } from './dom.js?v=43.0&rev=1';
-import { ICONS } from './icons.js?v=43.0&rev=1';
-import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=43.0&rev=1';
-import { flowPathCounts, flowSnapshotDates } from './flow-paths.js?v=43.0&rev=1';
-import { REGIONS, regionOf } from './map-regions.js?v=43.0&rev=1';
-import { bindScatterViewport, MIN_SCATTER_SCALE, MAX_SCATTER_SCALE } from './scatter-viewport.js?v=43.0&rev=1';
+import { ASSET_QUERY, createPetLoader, el as node, ensureStylesheet, iconPill, makeButton, petListMeta, petSymbol, previewPhotoUrl } from './dom.js?v=43.2&rev=1';
+import { ICONS } from './icons.js?v=43.2&rev=1';
+import { elapsedLabel, elapsedSummary } from './wait-labels.js?v=43.2&rev=1';
+import { flowPathCounts, flowSnapshotDates } from './flow-paths.js?v=43.2&rev=1';
+import { REGIONS, regionOf } from './map-regions.js?v=43.2&rev=1';
+import { bindScatterViewport, MIN_SCATTER_SCALE, MAX_SCATTER_SCALE } from './scatter-viewport.js?v=43.2&rev=1';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const numberFormat = new Intl.NumberFormat('zh-HK');
@@ -125,7 +125,7 @@ function panel(title, detail) {
   return block;
 }
 
-function centreMap(data, selectedCentre, onCentre, api, species, viewListings, offerExample) {
+function centreMap(data, selectedCentre, onCentre, api, species, viewListings) {
   const block = node('section', 'mi-panel');
   const centres = data.centres || [];
   const located = centres.filter(item => finite(item.longitude) && finite(item.latitude));
@@ -146,9 +146,7 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings, o
   const shared = new Map(points.filter(point => point.entries.length > 1).map(point => [point.id, point]));
   const regionCentres = scope => scope === '全港' ? centres : centres.filter(c => regionOf(c.district) === scope);
   const largest = entries => entries.reduce((best, c) => !best || c.count > best.count ? c : best, null);
-  const example = offerExample && largest(located.filter(c => c.count > 0));
-  const initialCentre = selectedCentre || example?.id || '';
-  let selected = initialCentre, region = '全港', camera = selectedCentre ? 'centre' : 'region';
+  let selected = selectedCentre, region = '全港', camera = selectedCentre ? 'centre' : 'region';
   let map = null, geometry = null, geometryFailed = false, geometryRequest = null, mode = 'loading', destroyed = false;
 
   const head = node('div', 'mi-map-head');
@@ -168,6 +166,7 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings, o
   for (const scope of REGIONS) {
     const entries = regionCentres(scope);
     const chip = button('mi-region', '', () => {
+      if (scope === '全港') return changeSelection('', scope);
       const regionalExample = largest(entries.filter(c => finite(c.longitude) && finite(c.latitude))) || largest(entries);
       changeSelection(regionalExample?.id || '', scope);
     });
@@ -410,7 +409,7 @@ function centreMap(data, selectedCentre, onCentre, api, species, viewListings, o
   loadDistricts();
   useStreetMap();
   return {
-    block, initialCentre, shared,
+    block, shared,
     resize() { map?.resize(); },
     destroy() { destroyed = true; map?.destroy(); },
   };
@@ -1564,20 +1563,29 @@ function monthLabel(period) {
 }
 
 function trendChart(data, species, lastMonth, onMonth) {
-  const block = panel('這個月，有多少毛孩找到了家？','每一根上揚的曲線，都是一個溫暖的家');
+  const block = node('section', 'mi-panel mi-trend-panel');
+  const attribution = node('footer', 'mi-trend-source');
+  const publisher = data.timeline_source_label || '香港拯救貓狗協會每月領養報告';
+  function showSource(url) {
+    const link = source(publisher + ' ↗', url);
+    attribution.replaceChildren(node('span', '', '統計來源'), link || node('span', '', publisher));
+  }
   const rows = (data.timeline || []).map(row => ({...row,index:monthIndex(row.period)})).filter(row => row.index !== null).sort((a,b) => a.index - b.index);
-  const series = [{key:'cat',label:'貓',word:'貓貓',color:'#ab482c'},{key:'dog',label:'狗',word:'狗狗',color:'#3c7767'}].filter(item => !species || item.key === species);
+  const series = [{key:'cat',label:'貓',color:'#ab482c'},{key:'dog',label:'狗',color:'#3c7767'}].filter(item => !species || item.key === species);
   const values = rows.flatMap(row => series.map(item => row[item.key])).filter(finite);
   if (!values.length) {
-    block.append(node('p','','這個物種暫無可顯示的月度資料。'));
+    showSource(data.timeline_source_url);
+    block.append(node('h3','','每月領養趨勢'), node('p','','這個物種暫無可顯示的月度資料。'), attribution);
     return block;
   }
   const latestRow = rows.at(-1);
   const rowSum = row => series.reduce((sum, item) => sum + row[item.key], 0);
   const completeRows = rows.filter(row => series.every(item => finite(row[item.key])));
-  const peakRow = completeRows.reduce((best, row) => !best || rowSum(row) >= rowSum(best) ? row : best, null);
+  const peak = Math.max(...completeRows.map(rowSum));
+  const peaks = completeRows.filter(row => rowSum(row) === peak);
   const highlight = node('div', 'mi-trend-highlight');
   highlight.setAttribute('aria-live','polite');
+  highlight.setAttribute('aria-atomic','true');
   block.append(highlight);
   const first = rows[0].index;
   const last = rows.at(-1).index;
@@ -1597,15 +1605,9 @@ function trendChart(data, species, lastMonth, onMonth) {
     const row = rows[index];
     graph.append(drawing('text',{x:horizontal(row.index),y:206,'text-anchor':index===0?'start':index===rows.length-1?'end':'middle'},row.period));
   }
-  const legend = node('div','mi-legend');
   const lines = drawing('g', {class:'mi-trend-lines'});
   graph.append(lines);
   for (const item of series) {
-    const key = node('span');
-    const chip = node('i');
-    chip.style.backgroundColor = item.color;
-    key.append(chip,document.createTextNode(item.label));
-    legend.append(key);
     const steps = [];
     let previous = null;
     for (const row of rows) {
@@ -1644,22 +1646,36 @@ function trendChart(data, species, lastMonth, onMonth) {
     month.value = row.period;
     previous.disabled = row === rows[0];
     next.disabled = row === latestRow;
-    const recorded = series.filter(item => finite(row[item.key]));
-    const counts = recorded.map(item => `${format(row[item.key])}隻${item.word}`).join(' 和 ');
-    const ym = monthLabel(row.period);
-    let lead = counts ? `${ym}，有 ${counts} 成功等到了家！` : `${ym}暫無所選物種的月報數字。`;
-    let sub = '';
-    if (recorded.length === series.length) {
-      if (row.period === peakRow.period) {
-        lead += row.period === latestRow.period ? '這是今年以來的最高峰。' : '這是期內的最高峰。';
-      } else {
-        lead += `期內最高峰為 ${monthLabel(peakRow.period)}。`;
-      }
-      sub = `（共 ${format(rowSum(row))} 隻毛孩開啟了新生活）`;
-    } else if (recorded.length) {
-      sub = series.filter(item => !finite(row[item.key])).map(item => `${item.label}的領養數字未記錄`).join('、');
+    const report = node('div', 'mi-trend-report');
+    const date = node('h3', 'mi-trend-date');
+    date.innerHTML = ICONS.paw;
+    date.append(monthLabel(row.period));
+    const total = node('p', 'mi-trend-total');
+    const complete = series.every(item => finite(row[item.key]));
+    if (complete) {
+      const animal = species ? series[0].label : '毛孩';
+      total.append(node('strong', '', format(rowSum(row))), `隻${animal}經協會找到家`);
+      const atPeak = peaks.includes(row);
+      const comparison = atPeak ? (peaks.length > 1 ? '並列期內最高' : '期內最高')
+        : `期內最高 ${format(peak)} 隻`;
+      date.append(node('span', atPeak ? 'is-peak' : '', comparison));
+    } else {
+      total.textContent = series.some(item => finite(row[item.key])) ? '本月只有部分紀錄' : '本月領養數字未收錄';
     }
-    const report = takeawayBanner('幸福捷報', lead, sub, ICONS.paw);
+    report.append(date, total);
+    if (series.length > 1) {
+      const legend = node('div', 'mi-legend');
+      for (const item of series) {
+        const key = node('span');
+        const chip = node('i');
+        chip.style.backgroundColor = item.color;
+        const value = row[item.key];
+        key.append(chip, item.label, finite(value) ? node('strong', '', format(value)) : '未收錄');
+        if (finite(value)) key.append('隻');
+        legend.append(key);
+      }
+      report.append(legend);
+    }
     if (!scrubbing && highlight.isConnected) report.classList.add('mi-changed');
     highlight.replaceChildren(report);
     const x = horizontal(row.index);
@@ -1668,9 +1684,9 @@ function trendChart(data, species, lastMonth, onMonth) {
     for (const item of series) {
       if (finite(row[item.key])) marker.append(drawing('circle',{cx:x,cy:vertical(row[item.key]),r:6,fill:item.color,stroke:'#fff9f1','stroke-width':1.5}));
     }
-    controls.querySelector('a')?.remove();
-    const reference = source('月報來源 ↗',row.source_url || data.timeline_source_url);
-    if (reference) controls.append(reference);
+    // Gap months have no source URL. Never send them to a different year's report.
+    const reportUrl = row.source_url || rows.find(r => r.source_url && r.period.slice(0,4) === row.period.slice(0,4))?.source_url;
+    showSource(reportUrl || (row === latestRow ? data.timeline_source_url : null));
   }
   function chooseAt(clientX) {
     const box = graph.getBoundingClientRect();
@@ -1743,44 +1759,74 @@ function trendChart(data, species, lastMonth, onMonth) {
   }
   table.append(head,body);
   details.append(table);
-  block.append(legend,plot,controls,details);
+  block.append(plot,controls,details,attribution);
   return block;
 }
 
+const SAMPLE_PAGE_SIZE = 10;
+
+function samplePhoto(item) {
+  const frame = node('span', 'mi-profile-photo');
+  const url = previewPhotoUrl(item.photo_url, 'thumb');
+  const fallback = () => frame.replaceChildren(petSymbol(item.species));
+  if (url) {
+    const img = node('img');
+    img.alt = '';
+    img.width = img.height = 56;
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.addEventListener('load', () => img.classList.add('is-ready'), {once:true});
+    img.addEventListener('error', fallback, {once:true});
+    frame.append(img);
+    img.src = url;
+  } else {
+    fallback();
+  }
+  return frame;
+}
+
+function sampleRow(item, index, openProfile) {
+  const row = button('mi-profile', '', () => openProfile(item.id));
+  row.dataset.listingId = item.id;
+  row.style.setProperty('--mi-lag', `${Math.min(5, index) * 20}ms`);
+  const copy = node('span', 'mi-profile-copy');
+  copy.append(node('strong', '', item.name || '未命名'), node('small', '', petListMeta(item)));
+  const arrow = node('span', 'mi-profile-arrow');
+  arrow.setAttribute('aria-hidden', 'true');
+  row.append(samplePhoto(item), copy, arrow);
+  return row;
+}
+
 function listingSample(root, scope, openProfile, api, filters) {
-  const title = scope || '待領養動物';
-  const heading = node('h4', '', title);
+  const title = scope || ({cat:'待領養貓咪', dog:'待領養狗狗'}[filters.species] || '待領養動物');
+  const heading = node('h4', 'mi-sample-heading');
+  const count = node('span', 'mi-sample-count');
+  heading.append(node('span', '', title), count);
   heading.tabIndex = -1;
   const list = node('div', 'mi-sample-list');
   const note = node('p', 'mi-note');
   note.setAttribute('role', 'status');
-  const more = button('mi-filter', '顯示更多檔案', load);
+  const more = button('mi-list-more', '顯示更多檔案', load);
   let page = 0;
   root.replaceChildren(heading, list, note, more);
-  async function load() {
+  async function load(event) {
+    if (more.disabled) return;
+    const keyboard = event?.detail === 0;
     more.disabled = true;
     more.hidden = !page;
-    note.hidden = false;
-    note.textContent = '正在讀取檔案…';
+    more.textContent = '正在讀取檔案…';
+    note.hidden = Boolean(page);
+    note.textContent = page ? '' : '正在讀取檔案…';
+    list.setAttribute('aria-busy', 'true');
     try {
-      const result = await api.get('/api/listings', {...filters, page:page + 1, page_size:12});
+      const result = await api.get('/api/listings', {...filters, page:page + 1, page_size:SAMPLE_PAGE_SIZE});
+      // The filter may have changed while this page was in flight.
       if (!root.contains(list) || !root.isConnected) return;
-      let firstNewRow;
-      for (const item of result.items) {
-        const row = button('mi-profile', '', () => openProfile(item.id));
-        row.style.setProperty('--mi-lag', `${Math.min(5, list.childElementCount) * 20}ms`);
-        const copy = node('div');
-        const speciesTag = item.species === 'cat' ? '貓' : item.species === 'dog' ? '狗' : '';
-        copy.append(node('strong', '', item.name || '未命名'), node('small', '', [speciesTag, item.age_label].filter(Boolean).join(' · ')));
-        const arrow = node('span', '', '›');
-        arrow.setAttribute('aria-hidden', 'true');
-        row.append(copy, arrow);
-        list.append(row);
-        firstNewRow ??= row;
-      }
-      if (page && firstNewRow) firstNewRow.focus();
+      const rows = result.items.map((item, index) => sampleRow(item, index, openProfile));
+      list.append(...rows);
+      if (keyboard) rows[0]?.focus({preventScroll:true});
       page++;
-      heading.textContent = result.total > 0 ? `${title}（${format(result.total)}）` : title;
+      count.textContent = `共 ${format(result.total)} 則`;
       note.hidden = result.total > 0;
       note.textContent = note.hidden ? '' : '這個篩選暫無符合的檔案。';
       more.textContent = '顯示更多檔案';
@@ -1791,6 +1837,7 @@ function listingSample(root, scope, openProfile, api, filters) {
       more.textContent = '重新載入檔案';
       more.hidden = false;
     } finally {
+      list.removeAttribute('aria-busy');
       more.disabled = false;
     }
   }
@@ -1809,7 +1856,6 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
   filters.setAttribute('role','group');
   filters.setAttribute('aria-label','按物種篩選');
   const orgSpace = node('div','mi-org');
-  const trendSource = node('p', 'mi-trend-source', '統計來源：香港拯救貓狗協會公開月報');
   const content = node('div','mi-content');
   const statusPane = node('div','mi-pane-status');
   statusPane.hidden = true;
@@ -1823,7 +1869,7 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
   chartPane.hidden = true;
   content.append(statusPane, mapPane, chartPane);
   header.append(filters);
-  screen.append(header,tabs,orgSpace,trendSource,content);
+  screen.append(header,tabs,orgSpace,content);
   root.replaceChildren(screen);
 
   let current = 'map', species = '', organisation = '', centre = '', age = '', month = '', breed = '', request = 0;
@@ -1831,7 +1877,6 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
   let scatterResize = null;
   let stopReveal;
   const introduced = new Set();
-  let mapExampleDismissed = false;
   const resources = new Map();
   const options = new Map();
   const speciesButtons = new Map();
@@ -1907,7 +1952,6 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
   function updateButtons() {
     tabs.style.setProperty('--mi-position', `${tabOrder.indexOf(current) * 100}%`);
     orgSpace.hidden = current === 'trend';
-    trendSource.hidden = current !== 'trend';
     for (const [id,element] of options) {
       const selected = id === current;
       element.setAttribute('aria-selected', String(selected));
@@ -1968,34 +2012,27 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
       const sample = node('section','mi-samples');
       let map;
       const updateMapSample = () => {
-        if (!centre) {
-          sample.hidden = true;
-          sample.replaceChildren();
-          return;
-        }
         const group = map?.shared.get(centre);
         const active = data.centres?.find(item => item.id === centre);
-        if (group || !active?.count) {
+        if (centre && (group || !active?.count)) {
           sample.hidden = true;
           sample.replaceChildren();
           return;
         }
         sample.hidden = false;
-        const sampleFilters = {species, organisation_id:organisation, centre_id:centre};
-        listingSample(sample, active.short_name || active.name, openProfile, api, sampleFilters);
+        const sampleFilters = {species, organisation_id:organisation};
+        if (centre) sampleFilters.centre_id = centre;
+        listingSample(sample, active?.short_name || active?.name, openProfile, api, sampleFilters);
       };
       const viewListings = () => {
         if (sample.hidden) return;
-        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        sample.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+        sample.scrollIntoView({ behavior: reducedMotion.matches ? 'auto' : 'smooth', block: 'start' });
         sample.querySelector('h4')?.focus({preventScroll:true});
       };
       map = centreMap(data, centre, (id, changed) => {
         centre = id;
-        mapExampleDismissed = !id;
         if (changed) updateMapSample();
-      }, api, species, viewListings, !mapExampleDismissed);
-      centre = map.initialCentre;
+      }, api, species, viewListings);
       activeMap = map;
       activeMapKey = desiredKey;
       mapPane.append(map.block, summary);
@@ -2034,7 +2071,8 @@ export function mountInsights(root, {api, openProfile, initialDashboard, initial
       sample.hidden = false;
       const sampleFilters = {species, organisation_id:organisation};
       if (age) sampleFilters.age_key = age;
-      listingSample(sample, active?.label, openProfile, api, sampleFilters);
+      const title = {young:'幼年毛孩', adult:'成年毛孩', senior:'高齡毛孩'}[age] || active?.label;
+      listingSample(sample, title, openProfile, api, sampleFilters);
     };
     const chart = ageChart(data,age,id => { age = age === id ? '' : id; chart.update(age); updateAgeSample(); },previousBars);
     chartPane.append(chart.block, sample);

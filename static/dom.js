@@ -1,6 +1,6 @@
-import { ICONS } from './icons.js?v=43.0&rev=1';
+import { ICONS } from './icons.js?v=43.2&rev=1';
 
-export const ASSET_VERSION = '43.0';
+export const ASSET_VERSION = '43.2';
 // Keep the immutable asset query in sync with the service worker shell.
 export const ASSET_QUERY = `v=${ASSET_VERSION}&rev=1`;
 
@@ -39,6 +39,63 @@ export function petSymbol(species) {
   const symbol = el('span', 'wfh-pet-symbol is-' + kind);
   symbol.innerHTML = ICONS[kind];
   return symbol;
+}
+
+const listBreeds = new Map(Object.entries({
+  dsh: '短毛家貓', 'domestic shorthair': '短毛家貓', '唐貓 dsh': '唐貓',
+  'dsh tortie': '玳瑁短毛家貓', 'ginger dsh': '橘色短毛家貓', tabby: '虎斑貓',
+  bsh: '英國短毛貓', 'british shorthair': '英國短毛貓', '英國短毛': '英國短毛貓',
+  ragdoll: '布偶貓', 'devon rex': '德文捲毛貓', 'maine coon': '緬因貓',
+  persian: '波斯貓', 'scottish fold': '蘇格蘭摺耳貓',
+  'hk local': '本地犬', 'multibreed 唐狗': '唐狗（混種）', 'multi breed 唐狗': '唐狗（混種）',
+  poodle: '貴婦犬', 'miniature poodle': '迷你貴婦犬',
+  'shiba inu': '柴犬', corgi: '哥基犬', pug: '八哥犬', frenchie: '法國鬥牛犬',
+  chihuahua: '芝娃娃', sharpei: '沙皮犬', 'cocker spaniel': '曲架犬',
+  'jack russell': '積羅素梗', 'jack russell terrier': '積羅素梗',
+  'belgian shepherd': '比利時牧羊犬', samoyed: '薩摩耶犬', 'border collie': '邊境牧羊犬',
+  beagle: '比高犬', 'bichon frise': '比熊犬', schnauzer: '史納莎',
+  'golden retriever': '金毛尋回犬', labrador: '拉布拉多犬', terrier: '梗犬',
+  'great dane': '大丹犬', 'doberman pinscher': '杜賓犬', malinois: '馬犬',
+}));
+const birthMonths = 'january february march april may june july august september october november december'.split(' ');
+
+function listAge(raw) {
+  if (/^(?:|[-–—]|n\/a|unknown|年齡未明|未詳)$/i.test(raw)) return '年齡未詳';
+  // Preserve the precision of a date of birth. Never recalculate age from the current date.
+  const birth = raw.match(/^DOB:?\s+(?:(?:(\d{1,2})\s+)?([a-z]+)\s+)?(\d{4})$/i);
+  if (birth) {
+    const [, day, month, year] = birth;
+    if (!month) return year + ' 年出生';
+    const label = month.toLowerCase().replace(/^sept$/, 'sep');
+    const index = birthMonths.findIndex(name => name === label || name.slice(0, 3) === label);
+    if (index >= 0) return year + ' 年 ' + (index + 1) + ' 月' + (day ? ' ' + day + ' 日' : '') + '出生';
+  }
+  // Some agencies publish both languages in one field. Collapse only equivalent readings.
+  const bilingual = raw.match(/^(\d+(?:\.\d+)?)\s*(歲|個月)\s*(\d+(?:\.\d+)?)\s*(years?|months?)$/i);
+  if (bilingual) {
+    const [, zh, unit, en, englishUnit] = bilingual;
+    if (+zh !== +en || (unit === '歲') !== /^year/i.test(englishUnit)) return '年齡待核';
+    return zh + ' ' + unit;
+  }
+  return raw.replace(/^DOB:?\s+/i, '出生日期 ')
+    .replace(/(\d)\s*(?:years?\b|yrs?\b|歲)/gi, '$1 歲')
+    .replace(/(\d)\s*(?:months?\b|mths?\b|個月)/gi, '$1 個月');
+}
+
+export function petListMeta(item) {
+  const species = item.species === 'cat' ? '貓咪' : item.species === 'dog' ? '狗狗' : '毛孩';
+  const raw = (item.breed || '').trim();
+  const key = raw.toLowerCase();
+  let breed = listBreeds.get(key) || raw;
+  if (/^(?:|[-–—]|n\/a|unknown|未詳)$/.test(key)) breed = species;
+  else if (/^(?:mix(?:ed)?(?:[- ]breed)?|mongrel)$/.test(key)) {
+    breed = item.species === 'cat' ? '混種貓' : item.species === 'dog' ? '混種犬' : '混種';
+  } else {
+    const cross = key.match(/^(.+) (?:mix(?:ed)?|cross|x)$|^mix (.+)$/);
+    const parent = cross && listBreeds.get(cross[1] || cross[2]);
+    if (parent) breed = parent + '混種';
+  }
+  return breed + ' · ' + listAge((item.age_label || '').trim());
 }
 
 const loaderAnimals = {

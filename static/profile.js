@@ -1,7 +1,7 @@
-import { el as element, ensureStylesheet, petSymbol, previewPhotoUrl } from './dom.js?v=43.0&rev=1';
-import { ICONS } from './icons.js?v=43.0&rev=1';
-import { elapsedSummary } from './wait-labels.js?v=43.0&rev=1';
-import { dismissSheet, motionEnabled, play, stopMotion } from './motion.js?v=43.0&rev=1';
+import { el as element, ensureStylesheet, petSymbol, previewPhotoUrl } from './dom.js?v=43.2&rev=1';
+import { ICONS } from './icons.js?v=43.2&rev=1';
+import { elapsedSummary } from './wait-labels.js?v=43.2&rev=1';
+import { dismissSheet, motionEnabled, play, stopMotion } from './motion.js?v=43.2&rev=1';
 
 
 const SPECIES = { cat: '貓', dog: '狗' };
